@@ -16,6 +16,84 @@ UShooterMovementStateComponent::UShooterMovementStateComponent()
 	SetIsReplicatedByDefault(true);
 }
 
+void UShooterMovementStateComponent::BeginPlay()
+{
+	Super::BeginPlay();
+	if (ACharacter* Character = Cast<ACharacter>(GetOwner()))
+	{
+		Character->MovementModeChangedDelegate.AddUniqueDynamic(this, &ThisClass::HandleMovementModeChanged);
+	}
+}
+
+void UShooterMovementStateComponent::EndPlay(const EEndPlayReason::Type EndPlayReason)
+{
+	if (ACharacter* Character = Cast<ACharacter>(GetOwner()))
+	{
+		Character->MovementModeChangedDelegate.RemoveDynamic(this, &ThisClass::HandleMovementModeChanged);
+	}
+	RestoreJumpPadAirControl();
+	Super::EndPlay(EndPlayReason);
+}
+
+void UShooterMovementStateComponent::LaunchFromJumpPad(const FVector& LaunchVelocity, float FlightAirControl)
+{
+	check(IsOwnerAuthority());
+	const ACharacter* Character = CastChecked<ACharacter>(GetOwner());
+	if (!Character->IsLocallyControlled())
+	{
+		// LaunchCharacter is local movement state, not an RPC. The autonomous Pawn needs the same launch.
+		ClientLaunchFromJumpPad(LaunchVelocity, FlightAirControl);
+	}
+	ApplyJumpPadLaunch(LaunchVelocity, FlightAirControl);
+}
+
+void UShooterMovementStateComponent::ClientLaunchFromJumpPad_Implementation(FVector LaunchVelocity, float FlightAirControl)
+{
+	const ACharacter* Character = CastChecked<ACharacter>(GetOwner());
+	const AShooterGameState* State = GetWorld()->GetGameState<AShooterGameState>();
+	// A delayed confirmation belongs to this Pawn, never to its replacement after respawn.
+	if (!Character->IsLocallyControlled() || AbilitySystemComponent == nullptr
+		|| AbilitySystemComponent->GetAvatarActor() != Character
+		|| AbilitySystemComponent->HasMatchingGameplayTag(TAG_State_Dead)
+		|| State == nullptr || !State->IsMatchGameplayAllowed()
+		|| Character->GetCharacterMovement()->MovementMode == MOVE_None)
+	{
+		return;
+	}
+	ApplyJumpPadLaunch(LaunchVelocity, FlightAirControl);
+}
+
+void UShooterMovementStateComponent::ApplyJumpPadLaunch(const FVector& LaunchVelocity, float FlightAirControl)
+{
+	ACharacter* Character = CastChecked<ACharacter>(GetOwner());
+	UCharacterMovementComponent* Movement = Character->GetCharacterMovement();
+	if (!bJumpPadAirControlActive)
+	{
+		SavedJumpPadAirControl = Movement->AirControl;
+		bJumpPadAirControlActive = true;
+	}
+	Movement->AirControl = FMath::Clamp(FlightAirControl, 0.f, 1.f);
+	Character->LaunchCharacter(LaunchVelocity, true, true);
+}
+
+void UShooterMovementStateComponent::RestoreJumpPadAirControl()
+{
+	if (bJumpPadAirControlActive)
+	{
+		bJumpPadAirControlActive = false;
+		CastChecked<ACharacter>(GetOwner())->GetCharacterMovement()->AirControl = SavedJumpPadAirControl;
+	}
+}
+
+void UShooterMovementStateComponent::HandleMovementModeChanged(ACharacter* Character,
+	EMovementMode PreviousMovementMode, uint8 PreviousCustomMode)
+{
+	if (!Character->GetCharacterMovement()->IsFalling())
+	{
+		RestoreJumpPadAirControl();
+	}
+}
+
 void UShooterMovementStateComponent::HandleMoveInput(const FVector2D& InputValue)
 {
 	LastMoveInput = InputValue;
@@ -69,6 +147,7 @@ bool UShooterMovementStateComponent::StopSprintInput()
 
 void UShooterMovementStateComponent::HandleOwnerDeath()
 {
+	RestoreJumpPadAirControl();
 	bSprintInputPressed = false;
 	LastMoveInput = FVector2D::ZeroVector;
 	CancelSprintAbility();
@@ -116,6 +195,7 @@ void UShooterMovementStateComponent::InitializeWithAbilitySystem(UAbilitySystemC
 
 void UShooterMovementStateComponent::UninitializeFromAbilitySystem()
 {
+	RestoreJumpPadAirControl();
 	CancelSprintAbility();
 
 	if (UAbilitySystemComponent* BoundAbilitySystemComponent = AbilitySystemComponent.Get())

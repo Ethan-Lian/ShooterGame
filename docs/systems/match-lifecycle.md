@@ -31,6 +31,8 @@ WaitingToStart → InProgress → WaitingPostMatch → LeavingMap
 
 布局在 `WBP_MatchStatus`，C++ 更新数据；结算界面见 [比赛结算](match-results.md)。
 
+`ShooterHUD` 随本地 HUD 刷新读取阶段：InProgress 首次淡入 Pixelland 循环，离开该阶段淡出；不绑定 Pawn，死亡重生不中断。音量、淡出时间与音源在 HUD 的 `Music` 分类配置，HUD EndPlay 停止自己持有的音频，新 HUD 为新局重新播放。
+
 ## 代码入口
 
 - [ShooterGameMode.cpp](../../Source/ShooterGame/Private/GameMode/ShooterGameMode.cpp)：开局条件、出生分配、计时和重生。
@@ -39,6 +41,8 @@ WaitingToStart → InProgress → WaitingPostMatch → LeavingMap
 
 ## 踩坑/变更
 
+- 对局音乐只在本地播放，不通过 GameMode 或 RPC 广播；无缝重开沿用 Controller，但音频跟随重建的 HUD 清理。
+- GameLevel 的四个 PlayerStart 朝向各自跳板与中央战区之间，统一清除 Roll，改善出生与重生后的视野构图；位置和出生分配规则不变。
 - 开局条件只检查，不在 `ReadyToStartMatch` 里随机或分配出生点。
 - 无缝旅行会清空远端连接的 ClientWorldPackageName，加载等待用引擎旅行人数，不用地图名。
 - 从游戏地图直接启动多窗口 PIE 可能逐个登录、提前开局；原成员一起进局走大厅旅行。

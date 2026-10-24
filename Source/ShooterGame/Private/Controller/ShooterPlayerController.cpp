@@ -19,6 +19,9 @@
 #include "Interfaces/ShooterCombatInterface.h"
 #include "ShooterGame.h"
 #include "UObject/ConstructorHelpers.h"
+#include "Camera/PlayerCameraManager.h"
+#include "GameState/ShooterGameState.h"
+#include "TimerManager.h"
 
 AShooterPlayerController::AShooterPlayerController()
 {
@@ -113,7 +116,71 @@ void AShooterPlayerController::SetupInputComponent()
 void AShooterPlayerController::SetPawn(APawn* InPawn)
 {
 	Super::SetPawn(InPawn);
+	if (IsLocalController() && bDeathViewActive && InPawn != nullptr && InPawn != DeathViewPawn.Get())
+	{
+		ResetDeathView();
+		if (PlayerCameraManager != nullptr)
+		{
+			PlayerCameraManager->StartCameraFade(1.f, 0.f, 0.2f, FLinearColor::Black);
+		}
+	}
 	NotifyHUDObservedPawnChanged();
+}
+
+void AShooterPlayerController::ClientBeginDeathView_Implementation(APawn* DeadPawn, float RespawnDelay)
+{
+	if (DeadPawn == nullptr || DeadPawn != GetPawn() || RespawnDelay <= 0.3f)
+	{
+		return;
+	}
+	ResetDeathView();
+	bDeathViewActive = true;
+	DeathViewPawn = DeadPawn;
+	GetWorldTimerManager().SetTimer(DeathViewFadeTimer, this,
+		&AShooterPlayerController::FadeOutDeathView, RespawnDelay - 0.25f, false);
+}
+
+void AShooterPlayerController::FadeOutDeathView()
+{
+	const AShooterGameState* State = GetWorld()->GetGameState<AShooterGameState>();
+	if (bDeathViewActive && DeathViewPawn.IsValid() && GetPawn() == DeathViewPawn.Get()
+		&& State != nullptr && State->IsMatchGameplayAllowed() && PlayerCameraManager != nullptr)
+	{
+		PlayerCameraManager->StartCameraFade(0.f, 1.f, 0.2f, FLinearColor::Black, false, true);
+	}
+}
+
+void AShooterPlayerController::ResetDeathView()
+{
+	GetWorldTimerManager().ClearTimer(DeathViewFadeTimer);
+	if (bDeathViewActive && PlayerCameraManager != nullptr)
+	{
+		PlayerCameraManager->StopCameraFade();
+	}
+	bDeathViewActive = false;
+	DeathViewPawn.Reset();
+}
+
+void AShooterPlayerController::EndPlay(const EEndPlayReason::Type EndPlayReason)
+{
+	ResetDeathView();
+	Super::EndPlay(EndPlayReason);
+}
+
+void AShooterPlayerController::ClientConfirmKill_Implementation(const FString& VictimName)
+{
+	if (AShooterHUD* HUD = GetHUD<AShooterHUD>())
+	{
+		HUD->NotifyConfirmedKill(VictimName);
+	}
+}
+
+void AShooterPlayerController::ClientConfirmHit_Implementation()
+{
+	if (AShooterHUD* HUD = GetHUD<AShooterHUD>())
+	{
+		HUD->NotifyConfirmedHit();
+	}
 }
 
 void AShooterPlayerController::NotifyHUDObservedPawnChanged()
@@ -181,6 +248,7 @@ bool AShooterPlayerController::RequestPlayAgain()
 
 void AShooterPlayerController::ClearMatchInput()
 {
+	ResetDeathView();
 	if (UShooterCombatComponent* Combat = GetControlledCombatComponent())
 	{
 		Combat->HandleMatchEnded();

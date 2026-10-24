@@ -24,6 +24,9 @@ class USpringArmComponent;
 class USkeletalMeshComponent;
 class UAnimSequence;
 class UStaticMeshComponent;
+class UNiagaraSystem;
+class USoundBase;
+class USoundAttenuation;
 struct FGameplayEventData;
 struct FMinimalViewInfo;
 
@@ -156,6 +159,22 @@ protected:
 	// Optional animation montage played once when this pawn enters the dead state.
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Player|Death")
 	TObjectPtr<UAnimMontage> DeathMontage;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Player|Death")
+	TObjectPtr<UNiagaraSystem> DeathBurstEffect;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Player|Death")
+	TObjectPtr<UNiagaraSystem> DeathLandingEffect;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Player|Death")
+	TObjectPtr<USoundBase> DeathLandingSound;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Player|Death")
+	TObjectPtr<USoundAttenuation> DeathSoundAttenuation;
+
+	// Sequence time, so the impact follows the montage's playback rate.
+	UPROPERTY(EditDefaultsOnly, Category = "Player|Death", meta = (ClampMin = "0.0"))
+	float DeathImpactAnimationTime = 1.05f;
 private:
 	UPROPERTY(VisibleAnywhere, Category = "Player|FirstPerson")
 	TObjectPtr<USkeletalMeshComponent> FirstPersonArms;
@@ -246,6 +265,9 @@ private:
 
 	// Plays the configured death montage if the mesh has an animation instance.
 	void PlayDeathMontage();
+	void UpdateDeathPresentation();
+	void PlayDeathLandingEffects();
+	void CalcDeathCamera(FMinimalViewInfo& OutResult) const;
 
 	// Called by PawnExtension when the ASC dead tag changes.
 	void ApplyDeathPresentation();
@@ -261,5 +283,11 @@ private:
 
 	// Prevents death presentation from running more than once per pawn.
 	bool bDeathHandled = false;
+	bool bDeathGrounded = false;
+	bool bDeathImpactPlayed = false;
+	float DeathStartedTime = 0.f;
+	float DeathCameraStartFOV = 100.f;
+	FVector DeathCameraStartLocation = FVector::ZeroVector;
+	FRotator DeathCameraStartRotation = FRotator::ZeroRotator;
 
 };

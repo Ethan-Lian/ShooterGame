@@ -26,6 +26,8 @@
 - MatchState 和结果分开到达：未 finalized 时显示等待，结果就绪后显示列表。
 - 列表数据或本地 PlayerId 变化才刷新，避免每帧重建；本地 PlayerState 晚到也会更新胜负提示。
 - ShooterHUD 切换输入、准星和血量显示；EndPlay 只撤销自己添加的输入屏蔽。
+- ShooterHUD 等待背景音乐淡出、WaitingPostMatch、finalized 结果和本地参赛行就绪后，按 bIsWinner 播一次胜利/未获胜短曲；并列获胜同胜利，无参赛行不播，LeavingMap 不补播。锁存归 HUD，每帧刷新不会重复触发。
+- 结果列表末尾保留 Pixelland 作者、CC BY 4.0 链接及循环剪辑说明；音频位于 `/Game/ShooterGameContent/Sound/Music`，二进制资源和原始音频按项目规则不进入 Git。
 - 布局在 `WBP_MatchResults` 和 `WBP_MatchResultRow`，按钮行为见 [比赛重开](match-restart.md)。
 
 ## 代码入口
@@ -37,5 +39,6 @@
 
 ## 踩坑/变更
 
+- 音乐与结算短曲由本地 HUD 持有 AudioComponent；先记录一次性播放状态再启动声音，HUD EndPlay 停止仍存活的组件。
 - 不能用空结果判断“还没同步”，合法空结果与等待状态靠 bIsFinalized 区分。
 - 同分排序只影响展示顺序，不能据此只选一个胜者。

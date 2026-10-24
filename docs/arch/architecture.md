@@ -28,6 +28,7 @@ UE 5.8，基于 GAS 的 Listen Server 射击项目。Steam 好友组房，进入
 | 弹药归谁管，命中和伤害怎么走 | [武器与战斗](../systems/weapon-combat.md) |
 | 什么时候开局，出生点和重生怎么安排 | [比赛生命周期](../systems/match-lifecycle.md) |
 | 独占时间怎么算，争夺和死亡怎么结账 | [据点计分](../systems/control-point-scoring.md) |
+| 跳板怎么触发，空中控制和多人移动怎么同步 | [跳板](../systems/jump-pads.md) |
 | 结果怎么冻结，客户端晚收到结果怎么办 | [比赛结算](../systems/match-results.md) |
 | 重开保留什么，重建什么 | [比赛重开](../systems/match-restart.md) |
 | 邀请、关闭加入、旅行失败怎么处理 | [联机流程](../systems/multiplayer-session.md) |

@@ -1,5 +1,6 @@
 #include "HUD/ShooterMatchResultsWidget.h"
 
+#include "Blueprint/WidgetTree.h"
 #include "Components/Button.h"
 #include "Components/TextBlock.h"
 #include "Components/VerticalBox.h"
@@ -11,6 +12,7 @@
 #include "GameFramework/PlayerState.h"
 #include "GameState/ShooterGameState.h"
 #include "HUD/ShooterMatchResultRowWidget.h"
+#include "HUD/ShooterHUDStyle.h"
 #include "ShooterGame.h"
 
 UShooterMatchResultsWidget::UShooterMatchResultsWidget(const FObjectInitializer& ObjectInitializer)
@@ -22,6 +24,10 @@ UShooterMatchResultsWidget::UShooterMatchResultsWidget(const FObjectInitializer&
 void UShooterMatchResultsWidget::NativeConstruct()
 {
 	Super::NativeConstruct();
+	ShooterHUDStyle::StyleText(ResultsTitleText, 34, TEXT("Bold"));
+	ShooterHUDStyle::StyleText(ResultsSubtitleText, 14, TEXT("Regular"));
+	ShooterHUDStyle::StyleText(ResultsStatusText, 14, TEXT("Regular"));
+	ShooterHUDStyle::StyleText(HostStatusText, 12, TEXT("Regular"));
 	PlayAgainButton->OnClicked.AddUniqueDynamic(this, &ThisClass::HandlePlayAgainClicked);
 	RefreshPlayAgainState();
 }
@@ -124,6 +130,14 @@ void UShooterMatchResultsWidget::ShowResults(const FShooterMatchResults& Results
 		WinnerCount += Result.bIsWinner ? 1 : 0;
 		bLocalPlayerWon |= bIsLocalPlayer && Result.bIsWinner;
 	}
+
+	UTextBlock* MusicCredit = WidgetTree->ConstructWidget<UTextBlock>();
+	MusicCredit->SetText(FText::FromString(TEXT("Music: Pixelland - Kevin MacLeod (incompetech.com)\n"
+		"CC BY 4.0: https://creativecommons.org/licenses/by/4.0/ | Edited for looping")));
+	ShooterHUDStyle::StyleText(MusicCredit, 10, TEXT("Regular"), FLinearColor(0.53f, 0.64f, 0.73f));
+	MusicCredit->SetAutoWrapText(true);
+	UVerticalBoxSlot* CreditSlot = ResultsRows->AddChildToVerticalBox(MusicCredit);
+	CreditSlot->SetPadding(FMargin(0.f, 8.f, 0.f, 0.f));
 
 	FText Title = NSLOCTEXT("ShooterMatch", "MatchComplete", "MATCH COMPLETE");
 	if (bLocalPlayerWon)

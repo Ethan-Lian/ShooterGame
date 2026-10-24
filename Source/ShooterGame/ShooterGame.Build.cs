@@ -21,7 +21,7 @@ public class ShooterGame : ModuleRules
 			"Niagara"
 		});
 
-		PrivateDependencyModuleNames.AddRange(new string[] { "MultiplayerSession" });
+		PrivateDependencyModuleNames.AddRange(new string[] { "MultiplayerSession", "Slate", "SlateCore" });
 
 		PublicIncludePaths.AddRange(new string[] {
 			"ShooterGame"

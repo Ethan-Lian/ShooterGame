@@ -5,6 +5,7 @@
 
 class UNiagaraSystem;
 class USoundBase;
+class USoundAttenuation;
 
 UCLASS(Blueprintable)
 class SHOOTERGAME_API UShooterGameplayCueNotify_DamageHit : public UGameplayCueNotify_Burst
@@ -17,6 +18,21 @@ public:
 	virtual bool OnExecute_Implementation(AActor* MyTarget, const FGameplayCueParameters& Parameters) const override;
 
 protected:
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "GameplayCue|Surface")
+	TObjectPtr<UNiagaraSystem> SurfaceImpactEffect;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "GameplayCue|Surface")
+	TObjectPtr<USoundBase> SurfaceImpactSound;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "GameplayCue|Surface")
+	FVector SurfaceImpactEffectScale = FVector(0.35f);
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "GameplayCue|Surface", meta = (ClampMin = "0.0"))
+	float SurfaceImpactSoundVolumeMultiplier = 0.45f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "GameplayCue|Effects")
+	TObjectPtr<USoundAttenuation> ImpactSoundAttenuation;
+
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "GameplayCue|Effects")
 	TObjectPtr<UNiagaraSystem> ImpactEffect;
 

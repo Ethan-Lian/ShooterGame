@@ -60,5 +60,6 @@ void AShooterGameState::SetControlPointState(const FShooterControlPointState& Ne
 {
 	check(HasAuthority());
 	ControlPointState = NewState;
+	ControlPointState.bIsInitialized = true;
 	ForceNetUpdate();
 }

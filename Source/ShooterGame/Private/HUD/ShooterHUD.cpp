@@ -2,15 +2,95 @@
 
 #include "Blueprint/UserWidget.h"
 #include "Character/PlayerCharacter.h"
+#include "Components/AudioComponent.h"
 #include "Components/ShooterHealthComponent.h"
 #include "Controller/ShooterPlayerController.h"
+#include "GameFramework/GameMode.h"
+#include "GameFramework/PlayerState.h"
+#include "GameState/ShooterGameState.h"
 #include "HUD/ShooterAmmoWidget.h"
+#include "HUD/ShooterCombatFeedbackWidget.h"
+#include "HUD/ShooterCrosshairWidget.h"
 #include "HUD/ShooterHealthWidget.h"
 #include "HUD/ShooterMatchWidget.h"
+#include "Kismet/GameplayStatics.h"
 #include "ShooterGame.h"
+#include "Sound/SoundBase.h"
+#include "UObject/ConstructorHelpers.h"
 
 AShooterHUD::AShooterHUD()
 {
+	static ConstructorHelpers::FObjectFinder<USoundBase> DefaultMatchMusic(
+		TEXT("/Game/ShooterGameContent/Sound/Music/SW_Pixelland_Loop.SW_Pixelland_Loop"));
+	MatchMusic = DefaultMatchMusic.Object;
+	static ConstructorHelpers::FObjectFinder<USoundBase> DefaultVictoryMusic(
+		TEXT("/Game/ShooterGameContent/Sound/Music/SW_Result_Victory.SW_Result_Victory"));
+	VictoryMusic = DefaultVictoryMusic.Object;
+	static ConstructorHelpers::FObjectFinder<USoundBase> DefaultDefeatMusic(
+		TEXT("/Game/ShooterGameContent/Sound/Music/SW_Result_Defeat.SW_Result_Defeat"));
+	DefeatMusic = DefaultDefeatMusic.Object;
+}
+
+void AShooterHUD::RefreshMatchAudio(const AShooterGameState* State)
+{
+	if (PlayerOwner == nullptr || !PlayerOwner->IsLocalController() || State == nullptr)
+	{
+		return;
+	}
+
+	const FName Phase = State->GetMatchPhase();
+	if (Phase == MatchState::InProgress)
+	{
+		if (!bMatchMusicStarted)
+		{
+			bMatchMusicStarted = true;
+			MatchMusicComponent = UGameplayStatics::CreateSound2D(this, MatchMusic, MatchMusicVolume);
+			if (MatchMusicComponent != nullptr)
+			{
+				MatchMusicComponent->bIsUISound = false;
+				MatchMusicComponent->FadeIn(MusicFadeDuration);
+			}
+		}
+		return;
+	}
+
+	if (bMatchMusicStarted && !bMatchMusicStopped)
+	{
+		bMatchMusicStopped = true;
+		if (IsValid(MatchMusicComponent))
+		{
+			MatchMusicComponent->FadeOut(MusicFadeDuration, 0.f);
+		}
+	}
+
+	// Do not start a result sting during travel, or while either the result or identity is pending.
+	if (Phase != MatchState::WaitingPostMatch || bResultMusicPlayed || !State->GetMatchResults().bIsFinalized
+		|| (IsValid(MatchMusicComponent) && MatchMusicComponent->IsPlaying()))
+	{
+		return;
+	}
+
+	const APlayerState* LocalPlayerState = PlayerOwner->PlayerState;
+	if (LocalPlayerState == nullptr)
+	{
+		return;
+	}
+	const int32 LocalPlayerId = LocalPlayerState->GetPlayerId();
+	const FShooterMatchResultRow* LocalResult = State->GetMatchResults().PlayersResultRows.FindByPredicate(
+		[LocalPlayerId](const FShooterMatchResultRow& Row) { return Row.PlayerId == LocalPlayerId; });
+	if (LocalResult == nullptr)
+	{
+		return;
+	}
+
+	// ShowResults and the match HUD refresh every frame; this latch belongs to the entire HUD lifetime.
+	bResultMusicPlayed = true;
+	ResultMusicComponent = UGameplayStatics::CreateSound2D(
+		this, LocalResult->bIsWinner ? VictoryMusic : DefeatMusic, ResultMusicVolume);
+	if (ResultMusicComponent != nullptr)
+	{
+		ResultMusicComponent->Play();
+	}
 }
 
 void AShooterHUD::SetObservedPawn(APawn* NewPawn)
@@ -22,7 +102,47 @@ void AShooterHUD::SetObservedPawn(APawn* NewPawn)
 	}
 
 	ObservedPawn = NewPawn;
+	if (CombatFeedbackWidgetInstance != nullptr)
+	{
+		CombatFeedbackWidgetInstance->ResetFeedback();
+	}
+	if (CrosshairWidgetInstance != nullptr)
+	{
+		CrosshairWidgetInstance->ResetSpread();
+	}
 	RefreshHealthBinding();
+}
+
+void AShooterHUD::NotifyWeaponFired()
+{
+	if (!bMatchEndedPresentation && CrosshairWidgetInstance != nullptr)
+	{
+		CrosshairWidgetInstance->NotifyWeaponFired();
+	}
+}
+
+void AShooterHUD::NotifyConfirmedKill(const FString& VictimName)
+{
+	if (bMatchEndedPresentation)
+	{
+		return;
+	}
+	if (KillConfirmSound != nullptr)
+	{
+		UGameplayStatics::PlaySound2D(this, KillConfirmSound);
+	}
+	if (CombatFeedbackWidgetInstance != nullptr)
+	{
+		CombatFeedbackWidgetInstance->NotifyConfirmedKill(VictimName);
+	}
+}
+
+void AShooterHUD::NotifyConfirmedHit()
+{
+	if (!bMatchEndedPresentation && CombatFeedbackWidgetInstance != nullptr)
+	{
+		CombatFeedbackWidgetInstance->NotifyConfirmedHit();
+	}
 }
 
 void AShooterHUD::BeginPlay()
@@ -43,6 +163,16 @@ void AShooterHUD::BeginPlay()
 
 void AShooterHUD::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
+	if (IsValid(MatchMusicComponent))
+	{
+		MatchMusicComponent->Stop();
+	}
+	MatchMusicComponent = nullptr;
+	if (IsValid(ResultMusicComponent))
+	{
+		ResultMusicComponent->Stop();
+	}
+	ResultMusicComponent = nullptr;
 	if (bMatchEndedPresentation && PlayerOwner != nullptr)
 	{
 		// Balance only this HUD's ignore-input requests; the next world owns its mode.
@@ -78,6 +208,7 @@ void AShooterHUD::SetMatchEndedPresentation(bool bMatchEnded, UUserWidget* Focus
 	const ESlateVisibility Visibility = bMatchEnded ? ESlateVisibility::Collapsed : ESlateVisibility::SelfHitTestInvisible;
 	if (CrosshairWidgetInstance != nullptr)
 	{
+		CrosshairWidgetInstance->ResetSpread();
 		CrosshairWidgetInstance->SetVisibility(Visibility);
 	}
 	if (HealthWidgetInstance != nullptr)
@@ -88,6 +219,11 @@ void AShooterHUD::SetMatchEndedPresentation(bool bMatchEnded, UUserWidget* Focus
 	{
 		AmmoWidgetInstance->SetVisibility(Visibility);
 	}
+	if (CombatFeedbackWidgetInstance != nullptr)
+	{
+		CombatFeedbackWidgetInstance->ResetFeedback();
+		CombatFeedbackWidgetInstance->SetVisibility(Visibility);
+	}
 }
 
 void AShooterHUD::CreateHUDWidgets()
@@ -95,6 +231,18 @@ void AShooterHUD::CreateHUDWidgets()
 	if (PlayerOwner == nullptr || !PlayerOwner->IsLocalController())
 	{
 		return;
+	}
+
+	if (CombatFeedbackWidgetInstance == nullptr)
+	{
+		CombatFeedbackWidgetInstance = CreateWidget<UShooterCombatFeedbackWidget>(
+			PlayerOwner, UShooterCombatFeedbackWidget::StaticClass());
+		if (CombatFeedbackWidgetInstance != nullptr)
+		{
+			CombatFeedbackWidgetInstance->SetFeedbackSounds(HitConfirmSound, DamageTakenSound);
+			CombatFeedbackWidgetInstance->AddToPlayerScreen(20);
+			CombatFeedbackWidgetInstance->SetVisibility(ESlateVisibility::SelfHitTestInvisible);
+		}
 	}
 
 	// Keep match UI independent of optional health/crosshair configuration.
@@ -140,10 +288,12 @@ void AShooterHUD::CreateHUDWidgets()
 		}
 		else
 		{
-			CrosshairWidgetInstance = CreateWidget<UUserWidget>(PlayerOwner, CrosshairWidgetClass);
+			CrosshairWidgetInstance = CreateWidget<UShooterCrosshairWidget>(PlayerOwner, CrosshairWidgetClass);
 			if (CrosshairWidgetInstance != nullptr)
 			{
 				CrosshairWidgetInstance->AddToPlayerScreen();
+				CrosshairWidgetInstance->SetVisibility(bMatchEndedPresentation
+					? ESlateVisibility::Collapsed : ESlateVisibility::SelfHitTestInvisible);
 			}
 		}
 	}
@@ -160,6 +310,8 @@ void AShooterHUD::CreateHUDWidgets()
 		if (HealthWidgetInstance != nullptr)
 		{
 			HealthWidgetInstance->AddToPlayerScreen();
+			HealthWidgetInstance->SetVisibility(bMatchEndedPresentation
+				? ESlateVisibility::Collapsed : ESlateVisibility::SelfHitTestInvisible);
 			RefreshHealthBinding();
 		}
 	}
@@ -168,6 +320,13 @@ void AShooterHUD::CreateHUDWidgets()
 
 void AShooterHUD::RemoveHUDWidgets()
 {
+	if (CombatFeedbackWidgetInstance != nullptr)
+	{
+		CombatFeedbackWidgetInstance->ClearHealthBinding();
+		CombatFeedbackWidgetInstance->RemoveFromParent();
+		CombatFeedbackWidgetInstance = nullptr;
+	}
+
 	if (AmmoWidgetInstance != nullptr)
 	{
 		AmmoWidgetInstance->RemoveFromParent();
@@ -196,12 +355,14 @@ void AShooterHUD::RemoveHUDWidgets()
 
 void AShooterHUD::RefreshHealthBinding()
 {
-	if (HealthWidgetInstance == nullptr)
-	{
-		return;
-	}
-
 	const APlayerCharacter* PlayerCharacter = Cast<APlayerCharacter>(ObservedPawn);
 	UShooterHealthComponent* HealthComponent = PlayerCharacter != nullptr ? PlayerCharacter->GetHealthComponent() : nullptr;
-	HealthWidgetInstance->InitializeFromHealthComponent(HealthComponent);
+	if (HealthWidgetInstance != nullptr)
+	{
+		HealthWidgetInstance->InitializeFromHealthComponent(HealthComponent);
+	}
+	if (CombatFeedbackWidgetInstance != nullptr)
+	{
+		CombatFeedbackWidgetInstance->InitializeFromHealthComponent(HealthComponent);
+	}
 }

@@ -46,14 +46,15 @@ bool UShooterGameplayCueNotify_WeaponFire::OnExecute_Implementation(AActor* MyTa
 
 	USceneComponent* CueMesh = WeaponMesh;
 	FName CueSocket = FireConfig.MuzzleSocketName;
-	FRotator CueRotation = FRotator::ZeroRotator;
+	// Niagara emits along +X; the world muzzle socket aligns +Z with the barrel.
+	FRotator CueRotation(90.f, 0.f, 0.f);
 	bool bFirstPersonCue = false;
 	if (APlayerCharacter* Pawn = Cast<APlayerCharacter>(Parameters.Instigator.Get());
 		Pawn != nullptr && Pawn->IsLocallyControlled() && Pawn->GetFirstPersonWeapon()->IsVisible())
 	{
 		CueMesh = Pawn->GetFirstPersonWeapon();
 		CueSocket = TEXT("FP_Muzzle");
-		// The existing flash emits along +Z; the template rifle's barrel is +Y.
+		// Keep the first-person rifle's existing flash orientation.
 		CueRotation = FRotator(0.f, 0.f, 90.f);
 		bFirstPersonCue = true;
 	}
@@ -75,10 +76,9 @@ bool UShooterGameplayCueNotify_WeaponFire::OnExecute_Implementation(AActor* MyTa
 			{
 				Effect->SetFirstPersonPrimitiveType(EFirstPersonPrimitiveType::FirstPerson);
 				Effect->SetOnlyOwnerSee(true);
-				// The world-scale example obscures the view at first-person distance.
-				Effect->SetVariableFloat(TEXT("User.Global Scale"), 0.08f);
-				Effect->SetVariableBool(TEXT("User.Use Smoke"), false);
 			}
+			Effect->SetVariableFloat(TEXT("User.Global Scale"), bFirstPersonCue ? 0.08f : 0.16f);
+			Effect->SetVariableBool(TEXT("User.Use Smoke"), false);
 			Effect->Activate();
 		}
 		bSpawnedCueEffect = true;

@@ -24,6 +24,13 @@
 #include "PlayerState/ShooterPlayerState.h"
 #include "ShooterGame.h"
 #include "Weapon/ShooterWeaponEquipmentActor.h"
+#include "Engine/World.h"
+#include "Kismet/GameplayStatics.h"
+#include "NiagaraFunctionLibrary.h"
+#include "NiagaraSystem.h"
+#include "Sound/SoundBase.h"
+#include "Sound/SoundAttenuation.h"
+#include "UObject/ConstructorHelpers.h"
 
 APlayerCharacter::APlayerCharacter()
 {
@@ -79,6 +86,19 @@ APlayerCharacter::APlayerCharacter()
 	
 	OverheadWidget = CreateDefaultSubobject<UWidgetComponent>(FName("OverheadWidget"));
 	OverheadWidget->SetupAttachment(GetRootComponent());
+
+	static ConstructorHelpers::FObjectFinder<UNiagaraSystem> DeathBurst(
+		TEXT("/Game/ShooterGameContent/Effects/Death/NS_Death_Burst.NS_Death_Burst"));
+	DeathBurstEffect = DeathBurst.Object;
+	static ConstructorHelpers::FObjectFinder<UNiagaraSystem> DeathLanding(
+		TEXT("/Game/ShooterGameContent/Effects/Death/NS_Death_GroundImpact.NS_Death_GroundImpact"));
+	DeathLandingEffect = DeathLanding.Object;
+	static ConstructorHelpers::FObjectFinder<USoundBase> LandingSound(
+		TEXT("/Game/ShooterGameContent/Sound/Death/SW_Death_Landing.SW_Death_Landing"));
+	DeathLandingSound = LandingSound.Object;
+	static ConstructorHelpers::FObjectFinder<USoundAttenuation> LandingAttenuation(
+		TEXT("/Game/ShooterGameContent/Sound/Death/ATT_Death.ATT_Death"));
+	DeathSoundAttenuation = LandingAttenuation.Object;
 }
 
 void APlayerCharacter::Move(const FVector2D& InputValue)
@@ -305,6 +325,12 @@ void APlayerCharacter::ApplyDeathPresentation()
 	}
 
 	bDeathHandled = true;
+	bDeathGrounded = false;
+	bDeathImpactPlayed = false;
+	DeathStartedTime = GetWorld()->GetTimeSeconds();
+	DeathCameraStartLocation = FollowCamera->GetComponentLocation();
+	DeathCameraStartRotation = FollowCamera->GetComponentRotation();
+	DeathCameraStartFOV = FollowCamera->FieldOfView;
 	StopFirstPersonReload();
 	RefreshFirstPersonPresentation();
 
@@ -318,12 +344,12 @@ void APlayerCharacter::ApplyDeathPresentation()
 		MovementStateComponent->HandleOwnerDeath();
 	}
 
-	GetCharacterMovement()->DisableMovement();
-
-	if (UCapsuleComponent* CharacterCapsule = GetCapsuleComponent())
-	{
-		CharacterCapsule->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-	}
+	// An airborne victim keeps gravity and capsule floor collision until landing.
+	bUseControllerRotationYaw = false;
+	ConsumeMovementInputVector();
+	GetMesh()->SetFirstPersonPrimitiveType(EFirstPersonPrimitiveType::None);
+	GetMesh()->SetOwnerNoSee(false);
+	OverheadWidget->SetVisibility(false);
 
 	if (APlayerController* PlayerController = Cast<APlayerController>(Controller))
 	{
@@ -331,6 +357,12 @@ void APlayerCharacter::ApplyDeathPresentation()
 	}
 
 	PlayDeathMontage();
+	UpdateDeathPresentation();
+	if (GetNetMode() != NM_DedicatedServer && DeathBurstEffect != nullptr)
+	{
+		UNiagaraFunctionLibrary::SpawnSystemAtLocation(this, DeathBurstEffect,
+			GetMesh()->GetSocketLocation(TEXT("spine_03")));
+	}
 }
 
 void APlayerCharacter::PlayDeathMontage()
@@ -346,9 +378,66 @@ void APlayerCharacter::PlayDeathMontage()
 	}
 }
 
+void APlayerCharacter::UpdateDeathPresentation()
+{
+	if (!bDeathGrounded && !GetCharacterMovement()->IsFalling())
+	{
+		bDeathGrounded = true;
+		GetCharacterMovement()->StopMovementImmediately();
+		GetCharacterMovement()->DisableMovement();
+		GetCapsuleComponent()->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	}
+
+	if (!bDeathGrounded || bDeathImpactPlayed)
+	{
+		return;
+	}
+
+	const UAnimInstance* Anim = GetMesh()->GetAnimInstance();
+	if (DeathMontage != nullptr && Anim != nullptr && Anim->Montage_GetPosition(DeathMontage) >= DeathImpactAnimationTime)
+	{
+		bDeathImpactPlayed = true;
+		PlayDeathLandingEffects();
+	}
+}
+
+void APlayerCharacter::PlayDeathLandingEffects()
+{
+	if (GetNetMode() == NM_DedicatedServer)
+	{
+		return;
+	}
+
+	const FVector Pelvis = GetMesh()->GetSocketLocation(TEXT("pelvis"));
+	FHitResult GroundHit;
+	FCollisionQueryParams Query(SCENE_QUERY_STAT(DeathLanding), false, this);
+	if (!GetWorld()->LineTraceSingleByChannel(GroundHit, Pelvis + FVector(0.f, 0.f, 40.f),
+		Pelvis - FVector(0.f, 0.f, 150.f), ECC_Visibility, Query))
+	{
+		return;
+	}
+
+	if (DeathLandingEffect != nullptr)
+	{
+		UNiagaraFunctionLibrary::SpawnSystemAtLocation(this, DeathLandingEffect,
+			GroundHit.ImpactPoint + GroundHit.ImpactNormal * 2.f,
+			FRotationMatrix::MakeFromZ(GroundHit.ImpactNormal).Rotator(), FVector(0.75f));
+	}
+	if (DeathLandingSound != nullptr)
+	{
+		UGameplayStatics::PlaySoundAtLocation(this, DeathLandingSound, GroundHit.ImpactPoint,
+			0.8f, 1.f, 0.f, DeathSoundAttenuation);
+	}
+}
+
 void APlayerCharacter::RestoreAlivePresentation()
 {
 	bDeathHandled = false;
+	bDeathGrounded = false;
+	bDeathImpactPlayed = false;
+	bUseControllerRotationYaw = true;
+	GetMesh()->SetFirstPersonPrimitiveType(EFirstPersonPrimitiveType::WorldSpaceRepresentation);
+	OverheadWidget->SetVisibility(true);
 	RefreshFirstPersonPresentation();
 
 	if (DeathMontage != nullptr && GetMesh() != nullptr)
@@ -416,9 +505,42 @@ void APlayerCharacter::OnEndCrouch(float HalfHeightAdjust, float ScaledHalfHeigh
 void APlayerCharacter::CalcCamera(float DeltaTime, FMinimalViewInfo& OutResult)
 {
 	Super::CalcCamera(DeltaTime, OutResult);
+	if (bDeathHandled)
+	{
+		CalcDeathCamera(OutResult);
+		return;
+	}
 	// First-person rendering compresses mesh depth by 0.25. The default 10 cm
 	// near plane clips away the hands and weapon; override it for this view only.
 	OutResult.PerspectiveNearClipPlane = 0.25f;
+}
+
+void APlayerCharacter::CalcDeathCamera(FMinimalViewInfo& OutResult) const
+{
+	const float Progress = FMath::Clamp((GetWorld()->GetTimeSeconds() - DeathStartedTime) / 0.85f, 0.f, 1.f);
+	const float Blend = FMath::SmoothStep(0.f, 1.f, Progress);
+	const FVector Focus = GetMesh()->GetSocketLocation(TEXT("pelvis")) + FVector(0.f, 0.f, 25.f);
+	const FVector Desired = Focus - GetActorForwardVector() * 260.f
+		+ GetActorRightVector() * 130.f + FVector(0.f, 0.f, 145.f);
+	FVector Location = FMath::Lerp(DeathCameraStartLocation, Desired, Blend);
+	FHitResult CameraHit;
+	FCollisionQueryParams Query(SCENE_QUERY_STAT(DeathCamera), false, this);
+	if (GetWorld()->SweepSingleByChannel(CameraHit, Focus, Location, FQuat::Identity,
+		ECC_Camera, FCollisionShape::MakeSphere(12.f), Query))
+	{
+		Location = CameraHit.Location;
+	}
+	OutResult.Location = Location;
+	OutResult.Rotation = FQuat::Slerp(DeathCameraStartRotation.Quaternion(),
+		(Focus - Location).Rotation().Quaternion(), Blend).Rotator();
+	OutResult.FOV = FMath::Lerp(DeathCameraStartFOV, 72.f, Blend);
+	OutResult.bUseFirstPersonParameters = false;
+	OutResult.PerspectiveNearClipPlane = 5.f;
+	OutResult.PostProcessBlendWeight = 1.f;
+	OutResult.PostProcessSettings.bOverride_ColorSaturation = true;
+	OutResult.PostProcessSettings.ColorSaturation = FVector4(0.75f, 0.75f, 0.75f, 1.f);
+	OutResult.PostProcessSettings.bOverride_VignetteIntensity = true;
+	OutResult.PostProcessSettings.VignetteIntensity = 0.45f;
 }
 
 void APlayerCharacter::RefreshFirstPersonPresentation()
@@ -437,6 +559,11 @@ void APlayerCharacter::RefreshFirstPersonPresentation()
 void APlayerCharacter::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
+	if (bDeathHandled)
+	{
+		UpdateDeathPresentation();
+		return;
+	}
 	// Smooth only the stance offset, so falling and ordinary movement stay responsive.
 	// Update on the server too: its aim traces use this same camera position.
 	CrouchCameraOffset = FMath::FInterpTo(CrouchCameraOffset, 0.f, DeltaSeconds, CrouchCameraInterpSpeed);
@@ -469,6 +596,13 @@ void APlayerCharacter::PlayFirstPersonFire()
 	if (!IsLocallyControlled() || bDeathHandled)
 	{
 		return;
+	}
+	if (APlayerController* PlayerController = Cast<APlayerController>(Controller))
+	{
+		if (AShooterHUD* HUD = PlayerController->GetHUD<AShooterHUD>())
+		{
+			HUD->NotifyWeaponFired();
+		}
 	}
 	WeaponRecoil = FMath::Min(WeaponRecoil + (IsAiming() ? 0.7f : 1.2f), 4.f);
 	CameraRecoil = FMath::Min(CameraRecoil + (IsAiming() ? 0.35f : 0.65f), 5.f);

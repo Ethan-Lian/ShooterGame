@@ -15,6 +15,8 @@
 #include "Components/ShooterCombatComponent.h"
 #include "Components/ShooterInventoryComponent.h"
 #include "GameplayCueManager.h"
+#include "AbilitySystem/Attributes/CombatAttributeSet.h"
+#include "Controller/ShooterPlayerController.h"
 
 UGA_FireWeapon::UGA_FireWeapon()
 {
@@ -260,7 +262,19 @@ void UGA_FireWeapon::FireHitscanShot(
 	}
 
 	UAbilitySystemComponent* TargetAbilitySystem = UAbilitySystemBlueprintLibrary::GetAbilitySystemComponent(HitActor);
-	if (TargetAbilitySystem == nullptr || FireConfig.BaseDamage <= 0.f)
+	if (TargetAbilitySystem == nullptr)
+	{
+		FGameplayCueParameters ImpactCueParameters;
+		ImpactCueParameters.Instigator = ShooterPawn;
+		ImpactCueParameters.EffectCauser = EquippedWeaponActor;
+		ImpactCueParameters.Location = HitResult.ImpactPoint;
+		ImpactCueParameters.Normal = HitResult.ImpactNormal;
+		ImpactCueParameters.EffectContext = SourceAbilitySystem->MakeEffectContext();
+		ImpactCueParameters.EffectContext.AddHitResult(HitResult, true);
+		SourceAbilitySystem->ExecuteGameplayCue(TAG_GameplayCue_Damage_Hit, ImpactCueParameters);
+		return;
+	}
+	if (FireConfig.BaseDamage <= 0.f)
 	{
 		return;
 	}
@@ -278,7 +292,15 @@ void UGA_FireWeapon::FireHitscanShot(
 	}
 
 	DamageSpecHandle.Data->SetSetByCallerMagnitude(TAG_Data_Damage, FireConfig.BaseDamage);
-	SourceAbilitySystem->ApplyGameplayEffectSpecToTarget(*DamageSpecHandle.Data.Get(), TargetAbilitySystem);
+	const bool bTargetWasAlive = TargetAbilitySystem->GetNumericAttribute(UCombatAttributeSet::GetHealthAttribute()) > 0.f;
+	const TWeakObjectPtr<AShooterPlayerController> AttackerController = Cast<AShooterPlayerController>(ShooterPawn->GetController());
+	const FActiveGameplayEffectHandle AppliedDamage = SourceAbilitySystem->ApplyGameplayEffectSpecToTarget(*DamageSpecHandle.Data.Get(), TargetAbilitySystem);
+	// Instant effects return an invalid active handle even when execution succeeded.
+	// Resolve the controller before damage callbacks can destroy or replace a Pawn.
+	if (bTargetWasAlive && AppliedDamage.WasSuccessfullyApplied() && AttackerController.IsValid())
+	{
+		AttackerController->ClientConfirmHit();
+	}
 }
 
 void UGA_FireWeapon::ExecuteFireCue(

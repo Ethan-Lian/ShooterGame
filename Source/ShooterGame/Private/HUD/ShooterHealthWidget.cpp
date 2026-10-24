@@ -3,6 +3,8 @@
 #include "Components/ProgressBar.h"
 #include "Components/ShooterHealthComponent.h"
 #include "Components/TextBlock.h"
+#include "Brushes/SlateRoundedBoxBrush.h"
+#include "HUD/ShooterHUDStyle.h"
 #include "ShooterGame.h"
 
 void UShooterHealthWidget::InitializeFromHealthComponent(UShooterHealthComponent* InHealthComponent)
@@ -46,6 +48,14 @@ void UShooterHealthWidget::NativeConstruct()
 		return;
 	}
 
+	ShooterHUDStyle::StyleText(HealthPercentText, 36, TEXT("Bold"));
+	FProgressBarStyle BarStyle;
+	BarStyle.SetBackgroundImage(FSlateRoundedBoxBrush(FLinearColor(0.8f, 0.95f, 1.f, 0.22f), 3.f));
+	BarStyle.SetFillImage(FSlateRoundedBoxBrush(FLinearColor::White, 3.f));
+	HealthProgressBar->SetWidgetStyle(BarStyle);
+	HealthProgressBar->SetBarFillStyle(EProgressBarFillStyle::Scale);
+	HealthProgressBar->SetBorderPadding(FVector2D::ZeroVector);
+
 	RefreshHealthDisplay();
 }
 
@@ -69,7 +79,10 @@ void UShooterHealthWidget::RefreshHealthDisplay()
 	const int32 HealthPercent = FMath::RoundToInt(NormalizedHealth * 100.f);
 
 	HealthProgressBar->SetPercent(NormalizedHealth);
-	HealthPercentText->SetText(FText::Format(NSLOCTEXT("ShooterHUD", "HealthPercentFormat", "{0}%"), HealthPercent));
+	const FLinearColor HealthColor = NormalizedHealth <= 0.25f ? ShooterHUDStyle::Danger : ShooterHUDStyle::Cyan;
+	HealthProgressBar->SetFillColorAndOpacity(HealthColor);
+	HealthPercentText->SetColorAndOpacity(FSlateColor(NormalizedHealth <= 0.25f ? HealthColor : ShooterHUDStyle::White));
+	HealthPercentText->SetText(FText::AsNumber(HealthPercent));
 }
 
 void UShooterHealthWidget::HandleHealthChanged(float OldValue, float NewValue)

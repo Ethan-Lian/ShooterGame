@@ -2,6 +2,7 @@
 #include "AbilitySystem/ShooterGameplayTags.h"
 #include "Kismet/GameplayStatics.h"
 #include "NiagaraFunctionLibrary.h"
+#include "NiagaraComponent.h"
 #include "ShooterGame.h"
 
 UShooterGameplayCueNotify_DamageHit::UShooterGameplayCueNotify_DamageHit()
@@ -21,26 +22,48 @@ bool UShooterGameplayCueNotify_DamageHit::OnExecute_Implementation(AActor* MyTar
 		return false;
 	}
 
+	// Surface hits execute on the shooter's ASC; damage effects execute on the victim's ASC.
+	const bool bSurfaceImpact = MyTarget == Parameters.Instigator.Get();
+	UNiagaraSystem* Effect = bSurfaceImpact ? SurfaceImpactEffect.Get() : ImpactEffect.Get();
+	USoundBase* Sound = bSurfaceImpact ? SurfaceImpactSound.Get() : ImpactSound.Get();
+	const FVector EffectScale = bSurfaceImpact ? SurfaceImpactEffectScale : ImpactEffectScale;
+	const float SoundVolume = bSurfaceImpact ? SurfaceImpactSoundVolumeMultiplier : ImpactSoundVolumeMultiplier;
 	const FRotator ImpactRotation = ImpactNormal.Rotation();
 	bool bSpawnedCueEffect = false;
-	if (ImpactEffect != nullptr)
+	if (Effect != nullptr)
 	{
-		UNiagaraFunctionLibrary::SpawnSystemAtLocation(
+		UNiagaraComponent* ImpactComponent = UNiagaraFunctionLibrary::SpawnSystemAtLocation(
 			MyTarget != nullptr ? MyTarget->GetWorld() : nullptr,
-			ImpactEffect,
-			ImpactPoint,
+			Effect,
+			ImpactPoint + ImpactNormal * 0.5f,
 			ImpactRotation,
-			ImpactEffectScale);
+			EffectScale,
+			true,
+			false);
+		if (ImpactComponent != nullptr)
+		{
+			// The weapon impact systems consume world-space hit vectors before their first tick.
+			const FHitResult* Hit = Parameters.EffectContext.GetHitResult();
+			const FVector HitDirection = (Hit->TraceEnd - Hit->TraceStart).GetSafeNormal();
+			ImpactComponent->SetVariableVec3(TEXT("User.Hit Normal"), ImpactNormal);
+			ImpactComponent->SetVariableVec3(TEXT("User.Hit Direction"), HitDirection);
+			ImpactComponent->SetVariableVec3(TEXT("User.Hit Velocity"), HitDirection * 10000.f);
+			ImpactComponent->SetVariableFloat(TEXT("User.Burst Amount"), bSurfaceImpact ? 12.f : 7.f);
+			ImpactComponent->Activate();
+		}
 		bSpawnedCueEffect = true;
 	}
 
-	if (ImpactSound != nullptr)
+	if (Sound != nullptr)
 	{
 		UGameplayStatics::PlaySoundAtLocation(
 			MyTarget,
-			ImpactSound,
+			Sound,
 			ImpactPoint,
-			ImpactSoundVolumeMultiplier);
+			SoundVolume,
+			1.f,
+			0.f,
+			ImpactSoundAttenuation);
 		bSpawnedCueEffect = true;
 	}
 

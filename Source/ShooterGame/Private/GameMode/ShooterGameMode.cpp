@@ -104,6 +104,10 @@ void AShooterGameMode::RequestPlayerRespawn(AController* Controller, APlayerChar
 	{
 		return;
 	}
+	if (AShooterPlayerController* PlayerController = Cast<AShooterPlayerController>(Controller))
+	{
+		PlayerController->ClientBeginDeathView(DeadCharacter, RespawnDelay);
+	}
 
 	const TWeakObjectPtr<AController> WeakController(Controller);
 	const TWeakObjectPtr<APlayerCharacter> WeakDeadCharacter(DeadCharacter);
@@ -131,11 +135,31 @@ void AShooterGameMode::RequestPlayerRespawn(AController* Controller, APlayerChar
 
 void AShooterGameMode::HandlePlayerDeathMessage(const FShooterPlayerDeathMessage& Message)
 {
+	// Resolve the attacker before a zero-delay respawn can destroy the victim's pawn.
+	NotifyKillConfirmed(Message);
 	if (AShooterControlPoint* Point = ControlPoint.Get())
 	{
 		Point->RemoveCharacter(Cast<APlayerCharacter>(Message.DeadPawn.Get()));
 	}
 	RequestPlayerRespawn(Message.Controller, Cast<APlayerCharacter>(Message.DeadPawn.Get()));
+}
+
+void AShooterGameMode::NotifyKillConfirmed(const FShooterPlayerDeathMessage& Message)
+{
+	const UAbilitySystemComponent* SourceASC = Message.DeathContext.GetOriginalInstigatorAbilitySystemComponent();
+	const AShooterPlayerState* AttackerState = SourceASC != nullptr
+		? Cast<AShooterPlayerState>(SourceASC->GetOwnerActor())
+		: nullptr;
+	AShooterPlayerController* AttackerController = AttackerState != nullptr
+		? Cast<AShooterPlayerController>(AttackerState->GetPlayerController())
+		: nullptr;
+	const APlayerState* VictimState = Message.Controller != nullptr
+		? Message.Controller->GetPlayerState<APlayerState>()
+		: nullptr;
+	if (AttackerController != nullptr && AttackerController != Message.Controller && VictimState != nullptr)
+	{
+		AttackerController->ClientConfirmKill(VictimState->GetPlayerName());
+	}
 }
 
 void AShooterGameMode::HandleRespawnTimerExpired(TWeakObjectPtr<AController> Controller, TWeakObjectPtr<APlayerCharacter> DeadCharacter)

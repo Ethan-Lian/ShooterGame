@@ -37,7 +37,20 @@ public:
 	// Listen Server host only; the local host can call its GameMode without an RPC.
 	bool RequestPlayAgain();
 
+	// Called by the server on the attacker; also executes once for the listen host.
+	UFUNCTION(Client, Reliable)
+	void ClientConfirmKill(const FString& VictimName);
+
+	UFUNCTION(Client, Unreliable)
+	void ClientConfirmHit();
+
+	// The server supplies the actual respawn delay; the local view closes before possession changes.
+	UFUNCTION(Client, Reliable)
+	void ClientBeginDeathView(APawn* DeadPawn, float RespawnDelay);
+
 protected:
+	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
+
 	// Data asset that owns mapping contexts plus native and ability input actions.
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Player|Input")
 	TObjectPtr<UShooterInputConfig> InputConfig;
@@ -45,6 +58,11 @@ protected:
 private:
 	// Pushes the current pawn into the HUD after local possession changes.
 	void NotifyHUDObservedPawnChanged();
+	void ResetDeathView();
+	void FadeOutDeathView();
+	FTimerHandle DeathViewFadeTimer;
+	TWeakObjectPtr<APawn> DeathViewPawn;
+	bool bDeathViewActive = false;
 
 	// Resolves the controlled pawn as the project-specific player character type.
 	APlayerCharacter* GetPlayerCharacter() const;

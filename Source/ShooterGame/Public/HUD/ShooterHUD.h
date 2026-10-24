@@ -4,9 +4,14 @@
 #include "ShooterHUD.generated.h"
 
 class APawn;
+class AShooterGameState;
+class UAudioComponent;
 class UShooterAmmoWidget;
+class UShooterCombatFeedbackWidget;
+class UShooterCrosshairWidget;
 class UShooterHealthWidget;
 class UShooterMatchWidget;
+class USoundBase;
 class UUserWidget;
 
 UCLASS()
@@ -23,13 +28,47 @@ public:
 	// Idempotent local presentation; does not decide or change match results.
 	void SetMatchEndedPresentation(bool bMatchEnded, UUserWidget* FocusWidget);
 
+	// Follows replicated match state on the owning client; audio never owns match rules.
+	void RefreshMatchAudio(const AShooterGameState* State);
+
+	void NotifyWeaponFired();
+	void NotifyConfirmedHit();
+	void NotifyConfirmedKill(const FString& VictimName);
+
 protected:
 	virtual void BeginPlay() override;
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 
 	// Widget class used for the persistent center-screen crosshair.
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "HUD")
-	TSubclassOf<UUserWidget> CrosshairWidgetClass;
+	TSubclassOf<UShooterCrosshairWidget> CrosshairWidgetClass;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "HUD|Combat")
+	TObjectPtr<USoundBase> KillConfirmSound;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "HUD|Combat")
+	TObjectPtr<USoundBase> HitConfirmSound;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "HUD|Combat")
+	TObjectPtr<USoundBase> DamageTakenSound;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "HUD|Music")
+	TObjectPtr<USoundBase> MatchMusic;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "HUD|Music")
+	TObjectPtr<USoundBase> VictoryMusic;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "HUD|Music")
+	TObjectPtr<USoundBase> DefeatMusic;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "HUD|Music", meta = (ClampMin = "0.0", ClampMax = "1.0"))
+	float MatchMusicVolume = 0.18f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "HUD|Music", meta = (ClampMin = "0.0", ClampMax = "1.0"))
+	float ResultMusicVolume = 0.55f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "HUD|Music", meta = (ClampMin = "0.0"))
+	float MusicFadeDuration = 0.6f;
 
 	// Blueprint widget class used for the local player's health display.
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "HUD")
@@ -52,7 +91,7 @@ private:
 	void RefreshHealthBinding();
 
 	UPROPERTY(Transient)
-	TObjectPtr<UUserWidget> CrosshairWidgetInstance;
+	TObjectPtr<UShooterCrosshairWidget> CrosshairWidgetInstance;
 
 	UPROPERTY(Transient)
 	TObjectPtr<UShooterHealthWidget> HealthWidgetInstance;
@@ -66,5 +105,17 @@ private:
 	UPROPERTY(Transient)
 	TObjectPtr<UShooterAmmoWidget> AmmoWidgetInstance;
 
+	UPROPERTY(Transient)
+	TObjectPtr<UShooterCombatFeedbackWidget> CombatFeedbackWidgetInstance;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UAudioComponent> MatchMusicComponent;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UAudioComponent> ResultMusicComponent;
+
 	bool bMatchEndedPresentation = false;
+	bool bMatchMusicStarted = false;
+	bool bMatchMusicStopped = false;
+	bool bResultMusicPlayed = false;
 };

@@ -81,6 +81,8 @@ private:
 	// Responds to the authoritative player-death message.
 	void HandlePlayerDeathMessage(const FShooterPlayerDeathMessage& Message);
 
+	void NotifyKillConfirmed(const FShooterPlayerDeathMessage& Message);
+
 	// Clears the old pawn and restarts the player if the controller is still valid.
 	void HandleRespawnTimerExpired(TWeakObjectPtr<AController> Controller, TWeakObjectPtr<APlayerCharacter> DeadCharacter);
 
