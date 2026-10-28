@@ -53,6 +53,7 @@ StartHostedGame → 关闭服务器登录许可 → StartingGame
 
 ## 踩坑/变更
 
+- 设置菜单退出到桌面由 Flow 先保存退出意图、沿用 DestroySession，再退出进程；不借用返回菜单旅行，详见 [游戏设置](game-settings.md)。
 - 地图加载或 Join 回调不代表连接完成；首次客户端 Controller 可能是临时对象，要与 ServerConnection 的 Controller 一致。
 - Steam 可能同步完成后再返回 false；只有本次 operation id 仍有效时才能补报失败，不能重复完成。
 - 关闭加入不能只改 Steam 设置，服务器最终登录也要拦；Standalone 菜单的本地登录单独放行，不重开旧房间许可。

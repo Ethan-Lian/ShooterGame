@@ -177,10 +177,7 @@ void AShooterGameMode::HandleRespawnTimerExpired(TWeakObjectPtr<AController> Con
 
 	APawn* CurrentPawn = RespawningController->GetPawn();
 	APlayerCharacter* DeadPawn = DeadCharacter.Get();
-	if (DeadPawn == nullptr)
-	{
-		return;
-	}
+	// The registered death still needs a respawn if its body was destroyed early.
 	if (CurrentPawn != nullptr && CurrentPawn != DeadPawn)
 	{
 		return;

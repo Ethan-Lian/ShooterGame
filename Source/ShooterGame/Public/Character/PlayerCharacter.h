@@ -40,6 +40,7 @@ class SHOOTERGAME_API APlayerCharacter : public ACharacter, public IAbilitySyste
 public:
 	APlayerCharacter();
 	virtual void Tick(float DeltaSeconds) override;
+	virtual void FellOutOfWorld(const UDamageType& DamageType) override;
 	virtual FVector GetPawnViewLocation() const override;
 	virtual void CalcCamera(float DeltaTime, FMinimalViewInfo& OutResult) override;
 	virtual void OnStartCrouch(float HalfHeightAdjust, float ScaledHalfHeightAdjust) override;
@@ -212,9 +213,21 @@ private:
 	FVector ViewMeshLocation = FVector::ZeroVector;
 	FVector2D LookSway = FVector2D::ZeroVector;
 	float WeaponRecoil = 0.f;
+	// Pending upward camera impulse, consumed without returning the player's aim.
 	float CameraRecoil = 0.f;
-	float AppliedCameraRecoil = 0.f;
 	float AimBlend = 0.f;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Player|FirstPerson|Recoil", meta = (ClampMin = "0.0"))
+	float WeaponRecoilPerShot = 2.8f;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Player|FirstPerson|Recoil", meta = (ClampMin = "0.0"))
+	float AimedWeaponRecoilPerShot = 1.8f;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Player|FirstPerson|Recoil", meta = (ClampMin = "0.0"))
+	float CameraRecoilPerShot = 1.35f;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Player|FirstPerson|Recoil", meta = (ClampMin = "0.0"))
+	float AimedCameraRecoilPerShot = 0.8f;
 
 	// Cancels the capsule/eye-height step, then decays toward the actual stance.
 	float CrouchCameraOffset = 0.f;

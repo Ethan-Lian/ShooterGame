@@ -16,6 +16,7 @@
 #include "Input/ShooterInputComponent.h"
 #include "InputActionValue.h"
 #include "InputMappingContext.h"
+#include "InputKeyEventArgs.h"
 #include "Interfaces/ShooterCombatInterface.h"
 #include "ShooterGame.h"
 #include "UObject/ConstructorHelpers.h"
@@ -125,6 +126,19 @@ void AShooterPlayerController::SetPawn(APawn* InPawn)
 		}
 	}
 	NotifyHUDObservedPawnChanged();
+}
+
+bool AShooterPlayerController::InputKey(const FInputKeyEventArgs& Params)
+{
+	if (IsLocalController() && Params.Key == EKeys::Escape && Params.Event == IE_Pressed)
+	{
+		if (AShooterHUD* HUD = GetHUD<AShooterHUD>())
+		{
+			HUD->ToggleSettings();
+			return true;
+		}
+	}
+	return Super::InputKey(Params);
 }
 
 void AShooterPlayerController::ClientBeginDeathView_Implementation(APawn* DeadPawn, float RespawnDelay)
@@ -263,8 +277,41 @@ void AShooterPlayerController::ClearMatchInput()
 	}
 }
 
+void AShooterPlayerController::ClearHeldGameplayInput()
+{
+	if (UShooterCombatComponent* Combat = GetControlledCombatComponent())
+	{
+		Combat->StopFireInput();
+	}
+	if (UShooterCombatComponent* Combat = GetControlledCombatComponent())
+	{
+		Combat->StopAimInput();
+	}
+	if (UShooterMovementStateComponent* Movement = GetControlledMovementStateComponent())
+	{
+		Movement->StopSprintInput();
+	}
+	HandleMoveCompleted();
+	if (ACharacter* ControlledCharacter = GetControlledCharacter())
+	{
+		ControlledCharacter->ConsumeMovementInputVector();
+		ControlledCharacter->StopJumping();
+		ControlledCharacter->UnCrouch();
+	}
+}
+
+bool AShooterPlayerController::IsGameplayInputBlocked() const
+{
+	const AShooterHUD* HUD = GetHUD<AShooterHUD>();
+	return HUD != nullptr && (HUD->IsSettingsOpen() || HUD->IsMatchEndedPresentation());
+}
+
 void AShooterPlayerController::HandleMove(const FInputActionValue& InputValue)
 {
+	if (IsGameplayInputBlocked())
+	{
+		return;
+	}
 	if (APlayerCharacter* PlayerCharacter = GetPlayerCharacter())
 	{
 		PlayerCharacter->Move(InputValue.Get<FVector2D>());
@@ -281,6 +328,10 @@ void AShooterPlayerController::HandleMoveCompleted()
 
 void AShooterPlayerController::HandleLook(const FInputActionValue& InputValue)
 {
+	if (IsGameplayInputBlocked())
+	{
+		return;
+	}
 	if (APlayerCharacter* PlayerCharacter = GetPlayerCharacter())
 	{
 		PlayerCharacter->Look(InputValue.Get<FVector2D>());
@@ -289,6 +340,10 @@ void AShooterPlayerController::HandleLook(const FInputActionValue& InputValue)
 
 void AShooterPlayerController::HandleAbilityInputPressed(FGameplayTag InputTag)
 {
+	if (IsGameplayInputBlocked())
+	{
+		return;
+	}
 	if (InputTag == TAG_Input_Reload)
 	{
 		if (UShooterCombatComponent* Combat = GetControlledCombatComponent())
@@ -349,7 +404,7 @@ void AShooterPlayerController::HandleAbilityInputReleased(FGameplayTag InputTag)
 
 void AShooterPlayerController::HandleJumpStarted()
 {
-	if (!IsControlledPawnDead())
+	if (!IsGameplayInputBlocked() && !IsControlledPawnDead())
 	{
 		if (ACharacter* ControlledCharacter = GetControlledCharacter())
 		{
@@ -371,7 +426,7 @@ void AShooterPlayerController::HandleJumpCompleted()
 
 void AShooterPlayerController::HandleAimStarted()
 {
-	if (IsControlledPawnDead())
+	if (IsGameplayInputBlocked() || IsControlledPawnDead())
 	{
 		return;
 	}
@@ -403,7 +458,7 @@ void AShooterPlayerController::HandleAimCompleted()
 
 void AShooterPlayerController::HandleCrouchStarted()
 {
-	if (IsControlledPawnDead())
+	if (IsGameplayInputBlocked() || IsControlledPawnDead())
 	{
 		return;
 	}

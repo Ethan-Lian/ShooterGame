@@ -50,6 +50,10 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Multiplayer Sessions|Flow")
 	bool LeaveSession();
 
+	// Keeps the exit intent in the GameInstance while the ordinary session cleanup completes.
+	UFUNCTION(BlueprintCallable, Category = "Multiplayer Sessions|Flow")
+	bool QuitToDesktop();
+
 	UFUNCTION(BlueprintCallable, Category = "Multiplayer Sessions|Flow")
 	bool ConfirmPendingInvite();
 
@@ -82,7 +86,7 @@ public:
 
 private:
 	enum class ETravelDestination : uint8 { None, Lobby, Session, Game, Menu };
-	enum class EAfterLeave : uint8 { Menu, JoinInvite };
+	enum class EAfterLeave : uint8 { Menu, JoinInvite, Quit };
 
 	void HandleCreateSessionComplete(bool bWasSuccessful);
 	void HandleJoinSessionComplete(EOnJoinSessionCompleteResult::Type Result, const FString& Address);

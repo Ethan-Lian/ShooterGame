@@ -23,6 +23,7 @@ public:
 protected:
 	virtual void NativeConstruct() override;
 	virtual void NativeDestruct() override;
+	virtual FReply NativeOnPreviewKeyDown(const FGeometry& InGeometry, const FKeyEvent& InKeyEvent) override;
 
 	UPROPERTY(EditDefaultsOnly, Category = "Shooter|Match")
 	TSubclassOf<UShooterMatchResultRowWidget> ResultRowWidgetClass;

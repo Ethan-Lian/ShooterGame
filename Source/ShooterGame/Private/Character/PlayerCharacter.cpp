@@ -1,9 +1,11 @@
 #include "Character/PlayerCharacter.h"
 #include "AbilitySystem/ShooterGameplayTags.h"
+#include "AbilitySystem/Attributes/CombatAttributeSet.h"
 #include "AbilitySystemComponent.h"
 #include "Animation/AnimInstance.h"
 #include "Camera/CameraComponent.h"
 #include "Camera/CameraTypes.h"
+#include "Camera/PlayerCameraManager.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Components/StaticMeshComponent.h"
@@ -23,6 +25,7 @@
 #include "HUD/ShooterHUD.h"
 #include "PlayerState/ShooterPlayerState.h"
 #include "ShooterGame.h"
+#include "Settings/ShooterLocalSettings.h"
 #include "Weapon/ShooterWeaponEquipmentActor.h"
 #include "Engine/World.h"
 #include "Kismet/GameplayStatics.h"
@@ -126,8 +129,9 @@ void APlayerCharacter::Look(const FVector2D& InputValue)
 	if (IsDead()) return;
 	if (Controller == nullptr || InputValue.IsNearlyZero()) return;
 
-	const float YawInput = InputValue.X * LookYawSensitivity;
-	const float PitchInput = InputValue.Y * LookPitchSensitivity;
+	const float SensitivityMultiplier = UShooterLocalSettings::Get()->GetLookSensitivityMultiplier();
+	const float YawInput = InputValue.X * LookYawSensitivity * SensitivityMultiplier;
+	const float PitchInput = InputValue.Y * LookPitchSensitivity * SensitivityMultiplier;
 
 	AddControllerYawInput(YawInput);
 	AddControllerPitchInput(PitchInput);
@@ -315,6 +319,41 @@ AShooterPlayerState* APlayerCharacter::GetShooterPlayerState() const
 void APlayerCharacter::HandleHealthChanged(float OldValue, float NewValue)
 {
 	UE_LOG(LogShooterGame, Verbose, TEXT("%s health changed %.1f -> %.1f"), *GetName(), OldValue, NewValue);
+}
+
+void APlayerCharacter::FellOutOfWorld(const UDamageType& DamageType)
+{
+	if (!HasAuthority())
+	{
+		return;
+	}
+
+	UAbilitySystemComponent* AbilitySystemComponent = GetAbilitySystemComponent();
+	if (AbilitySystemComponent == nullptr || AbilitySystemComponent->GetAvatarActor() != this)
+	{
+		Super::FellOutOfWorld(DamageType);
+		return;
+	}
+
+	// Keep the body available to the death camera instead of destroying it at KillZ.
+	GetCharacterMovement()->StopMovementImmediately();
+	GetCharacterMovement()->DisableMovement();
+	if (AbilitySystemComponent->HasMatchingGameplayTag(TAG_State_Dead))
+	{
+		return;
+	}
+
+	FGameplayEventData DeathEvent;
+	DeathEvent.EventTag = TAG_GameplayEvent_Death;
+	DeathEvent.Target = this;
+	DeathEvent.ContextHandle = AbilitySystemComponent->MakeEffectContext();
+	DeathEvent.EventMagnitude = AbilitySystemComponent->GetNumericAttribute(UCombatAttributeSet::GetHealthAttribute());
+	AbilitySystemComponent->SetNumericAttributeBase(UCombatAttributeSet::GetHealthAttribute(), 0.f);
+	if (!IsActorBeingDestroyed() && AbilitySystemComponent->GetAvatarActor() == this)
+	{
+		// A direct attribute change does not execute IncomingDamage's death-event path.
+		AbilitySystemComponent->HandleGameplayEvent(TAG_GameplayEvent_Death, &DeathEvent);
+	}
 }
 
 void APlayerCharacter::ApplyDeathPresentation()
@@ -577,17 +616,20 @@ void APlayerCharacter::Tick(float DeltaSeconds)
 	FollowCamera->SetFieldOfView(FMath::Lerp(100.f, 70.f, AimBlend));
 	FollowCamera->SetFirstPersonFieldOfView(FMath::Lerp(100.f, 70.f, AimBlend));
 	ViewMeshLocation = FMath::VInterpTo(ViewMeshLocation, FMath::Lerp(FirstPersonMeshOffset, FirstPersonAimOffset, AimBlend), DeltaSeconds, 12.f);
-	WeaponRecoil = FMath::FInterpTo(WeaponRecoil, 0.f, DeltaSeconds, 14.f);
+	WeaponRecoil = FMath::FInterpTo(WeaponRecoil, 0.f, DeltaSeconds, 12.f);
 	LookSway = FMath::Vector2DInterpTo(LookSway, FVector2D::ZeroVector, DeltaSeconds, 10.f);
 	FirstPersonArms->SetRelativeLocation(ViewMeshLocation + FVector(-WeaponRecoil * 2.f, -LookSway.X * 0.15f, LookSway.Y * 0.15f));
 	FirstPersonArms->SetRelativeRotation(FRotator(WeaponRecoil, -90.f - LookSway.X * 0.15f, -LookSway.Y * 0.15f));
-	CameraRecoil = FMath::FInterpTo(CameraRecoil, 0.f, DeltaSeconds, 5.f);
-	if (Controller != nullptr)
+	if (APlayerController* PlayerController = Cast<APlayerController>(Controller))
 	{
-		FRotator Rotation = Controller->GetControlRotation();
-		Rotation.Pitch += CameraRecoil - AppliedCameraRecoil;
-		Controller->SetControlRotation(Rotation);
-		AppliedCameraRecoil = CameraRecoil;
+		const float RecoilStep = FMath::FInterpTo(0.f, CameraRecoil, DeltaSeconds, 25.f);
+		CameraRecoil -= RecoilStep;
+		FRotator Rotation = PlayerController->GetControlRotation();
+		const APlayerCameraManager* CameraManager = PlayerController->PlayerCameraManager;
+		Rotation.Pitch = FMath::ClampAngle(Rotation.Pitch + RecoilStep,
+			CameraManager != nullptr ? CameraManager->ViewPitchMin : -89.f,
+			CameraManager != nullptr ? CameraManager->ViewPitchMax : 89.f);
+		PlayerController->SetControlRotation(Rotation);
 	}
 }
 
@@ -604,8 +646,8 @@ void APlayerCharacter::PlayFirstPersonFire()
 			HUD->NotifyWeaponFired();
 		}
 	}
-	WeaponRecoil = FMath::Min(WeaponRecoil + (IsAiming() ? 0.7f : 1.2f), 4.f);
-	CameraRecoil = FMath::Min(CameraRecoil + (IsAiming() ? 0.35f : 0.65f), 5.f);
+	WeaponRecoil = FMath::Min(WeaponRecoil + (IsAiming() ? AimedWeaponRecoilPerShot : WeaponRecoilPerShot), 8.f);
+	CameraRecoil = FMath::Min(CameraRecoil + (IsAiming() ? AimedCameraRecoilPerShot : CameraRecoilPerShot), 8.f);
 	UAnimMontage* FireMontage = IsAiming() ? FirstPersonAimedFireMontage : FirstPersonFireMontage;
 	if (UAnimInstance* Anim = FirstPersonArms->GetAnimInstance(); Anim != nullptr && FireMontage != nullptr)
 	{

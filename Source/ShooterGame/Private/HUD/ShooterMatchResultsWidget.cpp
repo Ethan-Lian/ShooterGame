@@ -13,6 +13,8 @@
 #include "GameState/ShooterGameState.h"
 #include "HUD/ShooterMatchResultRowWidget.h"
 #include "HUD/ShooterHUDStyle.h"
+#include "HUD/ShooterHUD.h"
+#include "InputCoreTypes.h"
 #include "ShooterGame.h"
 
 UShooterMatchResultsWidget::UShooterMatchResultsWidget(const FObjectInitializer& ObjectInitializer)
@@ -36,6 +38,25 @@ void UShooterMatchResultsWidget::NativeDestruct()
 {
 	PlayAgainButton->OnClicked.RemoveDynamic(this, &ThisClass::HandlePlayAgainClicked);
 	Super::NativeDestruct();
+}
+
+FReply UShooterMatchResultsWidget::NativeOnPreviewKeyDown(const FGeometry& InGeometry, const FKeyEvent& InKeyEvent)
+{
+	if (InKeyEvent.GetKey() == EKeys::Escape)
+	{
+		if (!InKeyEvent.IsRepeat())
+		{
+			if (AShooterPlayerController* Controller = GetOwningPlayer<AShooterPlayerController>())
+			{
+				if (AShooterHUD* HUD = Controller->GetHUD<AShooterHUD>())
+				{
+					HUD->ToggleSettings();
+				}
+			}
+		}
+		return FReply::Handled();
+	}
+	return Super::NativeOnPreviewKeyDown(InGeometry, InKeyEvent);
 }
 
 void UShooterMatchResultsWidget::RefreshPlayAgainState()

@@ -27,6 +27,8 @@ UGA_FireWeapon::UGA_FireWeapon()
 	AbilityTagContainer.AddTag(TAG_Ability_Weapon_Fire);
 	SetAssetTags(AbilityTagContainer);
 	ActivationBlockedTags.AddTag(TAG_State_Dead);
+	CancelAbilitiesWithTag.AddTag(TAG_Ability_Movement_Sprint);
+	BlockAbilitiesWithTag.AddTag(TAG_Ability_Movement_Sprint);
 }
 
 void UGA_FireWeapon::ActivateAbility(

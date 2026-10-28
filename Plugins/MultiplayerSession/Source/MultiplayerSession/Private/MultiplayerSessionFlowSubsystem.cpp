@@ -10,6 +10,7 @@
 #include "GameFramework/GameModeBase.h"
 #include "GameFramework/PlayerController.h"
 #include "Kismet/GameplayStatics.h"
+#include "Kismet/KismetSystemLibrary.h"
 #include "Misc/PackageName.h"
 #include "MultiplayerSessionSettings.h"
 #include "MultiplayerSessionsSubsystem.h"
@@ -359,6 +360,19 @@ bool UMultiplayerSessionFlowSubsystem::LeaveSession()
 	return true;
 }
 
+bool UMultiplayerSessionFlowSubsystem::QuitToDesktop()
+{
+	if (IsBusy())
+	{
+		return false;
+	}
+	LastError = FText::GetEmpty();
+	PendingInvite = FOnlineSessionSearchResult();
+	AfterLeave = EAfterLeave::Quit;
+	BeginCleanup();
+	return true;
+}
+
 void UMultiplayerSessionFlowSubsystem::BeginCleanup()
 {
 	bAcceptingNewPlayers = false;
@@ -377,6 +391,12 @@ void UMultiplayerSessionFlowSubsystem::HandleDestroySessionComplete(bool bWasSuc
 {
 	if (bDeinitializing || State != EMultiplayerSessionFlowState::Leaving)
 	{
+		return;
+	}
+	if (AfterLeave == EAfterLeave::Quit)
+	{
+		// Exiting the process also closes the connection if OSS cleanup reports failure.
+		UKismetSystemLibrary::QuitGame(GetGameInstance(), GetLocalPlayerController(), EQuitPreference::Quit, false);
 		return;
 	}
 	bSessionCleanupFailed = !bWasSuccessful;

@@ -4,9 +4,11 @@
 #include "AbilitySystem/ShooterAbilitySystemComponent.h"
 #include "AbilitySystem/ShooterGameplayTags.h"
 #include "AbilitySystemComponent.h"
+#include "Components/ShooterCombatComponent.h"
 #include "GameFramework/Character.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameState/ShooterGameState.h"
+#include "Interfaces/ShooterCombatInterface.h"
 #include "Engine/World.h"
 
 UShooterMovementStateComponent::UShooterMovementStateComponent()
@@ -96,13 +98,17 @@ void UShooterMovementStateComponent::HandleMovementModeChanged(ACharacter* Chara
 
 void UShooterMovementStateComponent::HandleMoveInput(const FVector2D& InputValue)
 {
+	const bool bWasSprintDirectionAllowed = IsSprintDirectionAllowed();
 	LastMoveInput = InputValue;
 
 	if (bSprintInputPressed)
 	{
 		RefreshSprintAbilityState();
 
-		if (!IsOwnerAuthority())
+		// The server only uses this input to evaluate the sprint cone. Repeated
+		// values and direction changes within the same cone need no extra RPC.
+		if (bSprintInputPressed && !IsOwnerAuthority()
+			&& bWasSprintDirectionAllowed != IsSprintDirectionAllowed())
 		{
 			ServerUpdateSprintMoveInput(LastMoveInput);
 		}
@@ -259,6 +265,15 @@ void UShooterMovementStateComponent::HandleMaxWalkSpeedChanged(const FOnAttribut
 
 bool UShooterMovementStateComponent::RefreshSprintAbilityState()
 {
+	const IShooterCombatInterface* CombatOwner = Cast<IShooterCombatInterface>(GetOwner());
+	const UShooterCombatComponent* Combat = CombatOwner != nullptr ? CombatOwner->GetShooterCombatComponent() : nullptr;
+	if (Combat != nullptr && Combat->IsFireInputPressed())
+	{
+		// Require a fresh sprint press after firing, including delayed server input.
+		bSprintInputPressed = false;
+		return CancelSprintAbility();
+	}
+
 	const AShooterGameState* ShooterGameState = GetWorld()->GetGameState<AShooterGameState>();
 	if (!bSprintInputPressed || !IsSprintDirectionAllowed()
 		|| ShooterGameState == nullptr || !ShooterGameState->IsMatchGameplayAllowed())

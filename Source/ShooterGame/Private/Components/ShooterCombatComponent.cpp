@@ -4,6 +4,7 @@
 #include "AbilitySystem/ShooterAbilitySystemComponent.h"
 #include "AbilitySystem/ShooterGameplayTags.h"
 #include "Components/ShooterWeaponEquipmentComponent.h"
+#include "Components/ShooterMovementStateComponent.h"
 #include "Interfaces/ShooterCombatInterface.h"
 #include "Interfaces/ShooterEquipmentInterface.h"
 #include "Net/UnrealNetwork.h"
@@ -36,6 +37,18 @@ bool UShooterCombatComponent::StartFireInput()
 	}
 
 	bIsFireInputPressed = true;
+	if (IShooterCombatInterface* CombatOwner = Cast<IShooterCombatInterface>(GetOwner()))
+	{
+		if (UShooterMovementStateComponent* Movement = CombatOwner->GetShooterMovementStateComponent())
+		{
+			Movement->StopSprintInput();
+		}
+	}
+	// Cancelling sprint can synchronously uninitialize this Pawn through GAS callbacks.
+	if (!bIsFireInputPressed || IsWeaponInteractionBlocked())
+	{
+		return false;
+	}
 
 	AActor* OwnerActor = GetOwner();
 	if (OwnerActor != nullptr && OwnerActor->HasAuthority())
@@ -189,6 +202,7 @@ void UShooterCombatComponent::HandleFireInputPressed()
 
 void UShooterCombatComponent::HandleFireInputReleased()
 {
+	bIsFireInputPressed = false;
 	UShooterAbilitySystemComponent* ShooterASC = Cast<UShooterAbilitySystemComponent>(GetOwningAbilitySystemComponent());
 	if (ShooterASC == nullptr)
 	{
@@ -240,12 +254,12 @@ void UShooterCombatComponent::OnRep_IsAiming()
 
 void UShooterCombatComponent::ServerStartFire_Implementation()
 {
-	HandleFireInputPressed();
+	StartFireInput();
 }
 
 void UShooterCombatComponent::ServerStopFire_Implementation()
 {
-	HandleFireInputReleased();
+	StopFireInput();
 }
 
 void UShooterCombatComponent::ServerStartAim_Implementation()

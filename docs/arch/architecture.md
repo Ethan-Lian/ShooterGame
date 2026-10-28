@@ -2,6 +2,8 @@
 
 UE 5.8，基于 GAS 的 Listen Server 射击项目。Steam 好友组房，进入据点争夺，结算后由房主重开。
 
+打包版初始画质由 `Config/DefaultGameUserSettings.ini` 设置：85% 渲染比例、关闭阴影、全局光照与反射及特效 Medium、后处理及纹理和其余质量组 High，已有玩家设置优先。UE 5.8 的 Medium 全局光照使用 Lumen Irradiance Volume，Medium 反射关闭 Lumen Reflections 并启用 SSR；项目仍支持 Lumen 与 Virtual Shadow Maps。`Config/DefaultScalability.ini` 降低 Epic 档的 TSR 历史分辨率、阴影细节和反射采样，并关闭常规游戏档位的运动模糊。
+
 ## 模块
 
 | 模块 | 职责 |
@@ -24,6 +26,7 @@ UE 5.8，基于 GAS 的 Listen Server 射击项目。Steam 好友组房，进入
 | 关注点 | 文档 |
 | --- | --- |
 | 玩家状态和当前 Pawn 怎么分开，为什么这样分 | [所有权决策](../adr/0001-pawn-lifecycle-ownership.md) |
+| Esc 设置、个人灵敏度和退出到桌面怎么处理 | [游戏设置](../systems/game-settings.md) |
 | ASC 什么时候绑定，旧 Pawn 怎么清理 | [Pawn 生命周期](../systems/pawn-lifecycle.md) |
 | 弹药归谁管，命中和伤害怎么走 | [武器与战斗](../systems/weapon-combat.md) |
 | 什么时候开局，出生点和重生怎么安排 | [比赛生命周期](../systems/match-lifecycle.md) |

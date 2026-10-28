@@ -11,6 +11,7 @@ class UShooterCombatFeedbackWidget;
 class UShooterCrosshairWidget;
 class UShooterHealthWidget;
 class UShooterMatchWidget;
+class UShooterSettingsWidget;
 class USoundBase;
 class UUserWidget;
 
@@ -27,6 +28,11 @@ public:
 
 	// Idempotent local presentation; does not decide or change match results.
 	void SetMatchEndedPresentation(bool bMatchEnded, UUserWidget* FocusWidget);
+
+	void ToggleSettings();
+	void CloseSettings();
+	bool IsSettingsOpen() const { return bSettingsOpen; }
+	bool IsMatchEndedPresentation() const { return bMatchEndedPresentation; }
 
 	// Follows replicated match state on the owning client; audio never owns match rules.
 	void RefreshMatchAudio(const AShooterGameState* State);
@@ -87,6 +93,9 @@ private:
 	// Removes screen-space HUD widgets owned by this HUD.
 	void RemoveHUDWidgets();
 
+	// Releases only this menu's input blocks; callers decide the next input mode.
+	void RemoveSettingsInput();
+
 	// Binds the health widget to the currently observed pawn, if possible.
 	void RefreshHealthBinding();
 
@@ -103,6 +112,11 @@ private:
 	TObjectPtr<UShooterMatchWidget> MatchWidgetInstance;
 
 	UPROPERTY(Transient)
+	TObjectPtr<UShooterSettingsWidget> SettingsWidgetInstance;
+
+	TWeakObjectPtr<UUserWidget> ResultsFocusWidget;
+
+	UPROPERTY(Transient)
 	TObjectPtr<UShooterAmmoWidget> AmmoWidgetInstance;
 
 	UPROPERTY(Transient)
@@ -115,6 +129,7 @@ private:
 	TObjectPtr<UAudioComponent> ResultMusicComponent;
 
 	bool bMatchEndedPresentation = false;
+	bool bSettingsOpen = false;
 	bool bMatchMusicStarted = false;
 	bool bMatchMusicStopped = false;
 	bool bResultMusicPlayed = false;

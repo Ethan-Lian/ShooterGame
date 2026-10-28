@@ -44,6 +44,7 @@ Health <= 0 → GameplayEvent.Death → GA_Death（ServerOnly）
 
 ## 踩坑/变更
 
+- KillZ 由 Character 在服务器归零 Health 并触发既有 Death 事件；停止越界身体的移动并保留 Pawn，沿用死亡表现和重生流程，已死亡时不重复触发。
 - 旧 Pawn 销毁时，ASC 可能已经绑定新 Pawn；清理前必须检查 Avatar 归属。
 - PlayerState 和 Controller 的复制顺序不固定，不能靠某一个回调一次性完成初始化。
 - 死亡播放当前骨架的 `AM_Block_Death`，经 AnimGraph 最终 DefaultSlot 覆盖持枪姿势并保持末帧；空中保留重力，落地后停用碰撞，按动画时间播放尘土和撞击声。本地隐藏准星、镜头拉远看身体，重生前淡出、新 Pawn 接管后淡入；比赛结束和 Controller 销毁时清理淡出计时。

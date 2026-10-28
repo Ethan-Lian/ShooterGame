@@ -27,12 +27,16 @@ public:
 
 	// Binds Enhanced Input actions from the configured input data asset.
 	virtual void SetupInputComponent() override;
+	virtual bool InputKey(const FInputKeyEventArgs& Params) override;
 
 	// Notifies the screen HUD when local pawn ownership changes.
 	virtual void SetPawn(APawn* InPawn) override;
 
 	// Clears locally held actions before the results screen takes keyboard focus.
 	void ClearMatchInput();
+
+	// Stops held actions through their ordinary release paths before a local menu opens.
+	void ClearHeldGameplayInput();
 
 	// Listen Server host only; the local host can call its GameMode without an RPC.
 	bool RequestPlayAgain();
@@ -84,6 +88,7 @@ private:
 
 	// Returns whether input should be blocked because the pawn is already dead.
 	bool IsControlledPawnDead() const;
+	bool IsGameplayInputBlocked() const;
 
 	// Reads the movement vector from the action payload and forwards it to the character.
 	void HandleMove(const FInputActionValue& InputValue);

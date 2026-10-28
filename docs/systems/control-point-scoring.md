@@ -39,6 +39,8 @@ Overlap / 死亡 / Logout / Pawn EndPlay / 重生完成 / 计分 Timer
 CaptureVolume 为 QueryOnly，只与 Pawn Overlap，且只收角色 Capsule。
 使用独立 `ControlPoint` Object Channel（ECC_GameTraceChannel1），配置见 [DefaultEngine.ini](../../Config/DefaultEngine.ini)。武器查询见 [武器与战斗](weapon-combat.md)。
 
+GameLevel 中央复用本地墙体与路障布置三处高掩体、四处低掩体，保留据点标识、绕侧入口、出生与跳板路线；掩体采用独立素材副本、WorldStatic 和 box simple collision。
+
 ## 代码入口
 
 - [ShooterControlPoint.cpp](../../Source/ShooterGame/Private/Gameplay/ShooterControlPoint.cpp)：候选维护和占用判断。

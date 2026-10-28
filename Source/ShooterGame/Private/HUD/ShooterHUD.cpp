@@ -5,6 +5,7 @@
 #include "Components/AudioComponent.h"
 #include "Components/ShooterHealthComponent.h"
 #include "Controller/ShooterPlayerController.h"
+#include "Engine/World.h"
 #include "GameFramework/GameMode.h"
 #include "GameFramework/PlayerState.h"
 #include "GameState/ShooterGameState.h"
@@ -13,8 +14,10 @@
 #include "HUD/ShooterCrosshairWidget.h"
 #include "HUD/ShooterHealthWidget.h"
 #include "HUD/ShooterMatchWidget.h"
+#include "HUD/ShooterSettingsWidget.h"
 #include "Kismet/GameplayStatics.h"
 #include "ShooterGame.h"
+#include "Settings/ShooterLocalSettings.h"
 #include "Sound/SoundBase.h"
 #include "UObject/ConstructorHelpers.h"
 
@@ -163,6 +166,7 @@ void AShooterHUD::BeginPlay()
 
 void AShooterHUD::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
+	RemoveSettingsInput();
 	if (IsValid(MatchMusicComponent))
 	{
 		MatchMusicComponent->Stop();
@@ -191,6 +195,12 @@ void AShooterHUD::SetMatchEndedPresentation(bool bMatchEnded, UUserWidget* Focus
 		return;
 	}
 	bMatchEndedPresentation = bMatchEnded;
+	ResultsFocusWidget = bMatchEnded ? FocusWidget : nullptr;
+	if (bMatchEnded && SettingsWidgetInstance != nullptr)
+	{
+		RemoveSettingsInput();
+		SettingsWidgetInstance->HideMenu();
+	}
 	PlayerOwner->SetIgnoreMoveInput(bMatchEnded);
 	PlayerOwner->SetIgnoreLookInput(bMatchEnded);
 	PlayerOwner->SetShowMouseCursor(bMatchEnded);
@@ -226,12 +236,93 @@ void AShooterHUD::SetMatchEndedPresentation(bool bMatchEnded, UUserWidget* Focus
 	}
 }
 
+void AShooterHUD::ToggleSettings()
+{
+	if (PlayerOwner == nullptr || !PlayerOwner->IsLocalController()
+		|| SettingsWidgetInstance == nullptr)
+	{
+		return;
+	}
+	const AShooterGameState* State = GetWorld()->GetGameState<AShooterGameState>();
+	if (State != nullptr && State->GetMatchPhase() == MatchState::LeavingMap)
+	{
+		return;
+	}
+	if (bSettingsOpen)
+	{
+		CloseSettings();
+		return;
+	}
+
+	// Claim the menu's input blocks before stopping actions can invoke Gameplay callbacks.
+	bSettingsOpen = true;
+	PlayerOwner->SetIgnoreMoveInput(true);
+	PlayerOwner->SetIgnoreLookInput(true);
+	CastChecked<AShooterPlayerController>(PlayerOwner)->ClearHeldGameplayInput();
+	if (!bSettingsOpen || PlayerOwner->GetHUD() != this)
+	{
+		return;
+	}
+	PlayerOwner->FlushPressedKeys();
+	SettingsWidgetInstance->ShowMenu();
+	FInputModeUIOnly InputMode;
+	InputMode.SetWidgetToFocus(SettingsWidgetInstance->TakeWidget());
+	PlayerOwner->SetInputMode(InputMode);
+	PlayerOwner->SetShowMouseCursor(true);
+}
+
+void AShooterHUD::CloseSettings()
+{
+	if (!bSettingsOpen || SettingsWidgetInstance->IsQuitPending())
+	{
+		return;
+	}
+	RemoveSettingsInput();
+	if (PlayerOwner != nullptr && PlayerOwner->GetHUD() == this)
+	{
+		PlayerOwner->FlushPressedKeys();
+		if (bMatchEndedPresentation)
+		{
+			if (UUserWidget* Results = ResultsFocusWidget.Get())
+			{
+				FInputModeUIOnly InputMode;
+				InputMode.SetWidgetToFocus(Results->TakeWidget());
+				PlayerOwner->SetInputMode(InputMode);
+			}
+		}
+		else
+		{
+			PlayerOwner->SetInputMode(FInputModeGameOnly());
+		}
+		PlayerOwner->SetShowMouseCursor(bMatchEndedPresentation);
+	}
+}
+
+void AShooterHUD::RemoveSettingsInput()
+{
+	if (!bSettingsOpen)
+	{
+		return;
+	}
+	bSettingsOpen = false;
+	UShooterLocalSettings::Get()->SaveConfig();
+	SettingsWidgetInstance->HideMenu();
+	if (PlayerOwner != nullptr)
+	{
+		PlayerOwner->SetIgnoreMoveInput(false);
+		PlayerOwner->SetIgnoreLookInput(false);
+	}
+}
+
 void AShooterHUD::CreateHUDWidgets()
 {
 	if (PlayerOwner == nullptr || !PlayerOwner->IsLocalController())
 	{
 		return;
 	}
+
+	SettingsWidgetInstance = CreateWidget<UShooterSettingsWidget>(PlayerOwner, UShooterSettingsWidget::StaticClass());
+	SettingsWidgetInstance->AddToPlayerScreen(100);
 
 	if (CombatFeedbackWidgetInstance == nullptr)
 	{
@@ -320,6 +411,12 @@ void AShooterHUD::CreateHUDWidgets()
 
 void AShooterHUD::RemoveHUDWidgets()
 {
+	if (SettingsWidgetInstance != nullptr)
+	{
+		SettingsWidgetInstance->RemoveFromParent();
+		SettingsWidgetInstance = nullptr;
+	}
+
 	if (CombatFeedbackWidgetInstance != nullptr)
 	{
 		CombatFeedbackWidgetInstance->ClearHealthBinding();

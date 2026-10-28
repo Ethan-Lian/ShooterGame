@@ -84,7 +84,7 @@ private:
 	UFUNCTION(Server, Reliable)
 	void ServerSetSprintInputPressed(bool bNewSprintInputPressed, FVector2D MoveInput);
 
-	// Keeps the server-side sprint cone matched to the owning client's move input.
+	// Reliably updates input only when it crosses the sprint cone boundary.
 	UFUNCTION(Server, Reliable)
 	void ServerUpdateSprintMoveInput(FVector2D MoveInput);
 

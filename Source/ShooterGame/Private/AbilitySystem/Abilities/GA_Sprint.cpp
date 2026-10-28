@@ -36,10 +36,12 @@ void UGA_Sprint::ActivateAbility(
 	UShooterMovementStateComponent* MovementStateComponent = CombatOwner != nullptr
 		? CombatOwner->GetShooterMovementStateComponent()
 		: nullptr;
+	UShooterCombatComponent* CombatComponent = CombatOwner != nullptr ? CombatOwner->GetShooterCombatComponent() : nullptr;
 	
 	if (CombatOwner == nullptr
 		|| MovementStateComponent == nullptr
 		|| !MovementStateComponent->IsSprintDirectionAllowed()
+		|| (CombatComponent != nullptr && CombatComponent->IsFireInputPressed())
 		|| SprintSpeedEffectClass == nullptr
 		|| !CommitAbility(Handle, ActorInfo, ActivationInfo))
 	{
@@ -47,7 +49,7 @@ void UGA_Sprint::ActivateAbility(
 		return;
 	}
 
-	if (UShooterCombatComponent* CombatComponent = CombatOwner->GetShooterCombatComponent())
+	if (CombatComponent != nullptr)
 	{
 		CombatComponent->StopAimInput();
 	}

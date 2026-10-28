@@ -41,6 +41,7 @@ WaitingToStart → InProgress → WaitingPostMatch → LeavingMap
 
 ## 踩坑/变更
 
+- 已登记的重生请求不要求旧 Pawn 仍然存在；旧身体提前销毁仍按时重生，Controller 已接管其他 Pawn 时跳过。
 - 对局音乐只在本地播放，不通过 GameMode 或 RPC 广播；无缝重开沿用 Controller，但音频跟随重建的 HUD 清理。
 - GameLevel 的四个 PlayerStart 朝向各自跳板与中央战区之间，统一清除 Roll，改善出生与重生后的视野构图；位置和出生分配规则不变。
 - 开局条件只检查，不在 `ReadyToStartMatch` 里随机或分配出生点。
