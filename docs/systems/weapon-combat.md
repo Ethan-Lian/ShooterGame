@@ -8,9 +8,9 @@
 - Equipment 用 ItemId 查询条目，负责武器 Actor 的生成、附着和销毁；Actor 只保存武器定义和表现，不存弹药。
 - Pawn GameplayReady 且存活时，服务器授予并装备默认武器；重复刷新沿用已有条目和 Actor。
 - 死亡删除条目并销毁武器，不生成掉落；新 Pawn 重新授予默认弹药。
-- 第一人称相机、双臂和瞄准表现由 Character 与 AnimInstance 驱动，不另存 Gameplay 数据。
+- `UShooterFirstPersonPresentationComponent` 驱动本地相机、双臂/武器可见性、瞄准、摇摆、回弹和确认后的开火/换弹表现；Character 保留原 Blueprint 子对象与配置字段。
 - 第三人称 `ABP_Player` 固定使用持枪状态机，不含空手或 Aim 状态；右键开镜及第一人称瞄准动画保留。
-- 实际开火 Cue 经 `PlayFirstPersonFire` 驱动本地准星放大，连射叠加到上限后平滑回收；不改变射线精度，换 Pawn 和结算时重置。
+- 实际开火 Cue 经 `UShooterFirstPersonPresentationComponent::PlayConfirmedFire` 驱动本地准星放大，连射叠加到上限后平滑回收；不改变射线精度，换 Pawn 和结算时重置。
 - GameMode 在死亡消息中解析攻击者及被击杀玩家昵称，通过攻击者 PlayerController 的 Client RPC 播放本地 2D 击杀音和底部红色“你已击杀了××”；自杀和无玩家攻击者不触发。音效在 `BP_ShooterHUD.KillConfirmSound` 配置。
 
 ## 开火与换弹
@@ -24,7 +24,7 @@
 
 开火和换弹在服务器执行，没有客户端预测。射线按 Object Type 查询 WorldStatic、WorldDynamic 和 Pawn。
 
-Combat 管换弹 Timer，完成后由 Inventory 补满弹匣，备弹无限。每发射击、换弹开始和完成都检查 [比赛动作许可](match-lifecycle.md)。
+Combat 从当前武器 `AmmoConfig.ReloadDurationSeconds` 取权威时长并持有 Timer；完成后 Inventory 补满弹匣，备弹无限。动画按该时长同步，不决定补弹。每发射击及换弹开始/完成都检查 [比赛动作许可](match-lifecycle.md)。
 死亡后的事件链见 [Pawn 生命周期](pawn-lifecycle.md)。
 
 ## 代码入口
@@ -32,6 +32,7 @@ Combat 管换弹 Timer，完成后由 Inventory 补满弹匣，备弹无限。�
 - [ShooterInventoryComponent.cpp](../../Source/ShooterGame/Private/Components/ShooterInventoryComponent.cpp)：条目和弹药。
 - [ShooterWeaponEquipmentComponent.cpp](../../Source/ShooterGame/Private/Components/ShooterWeaponEquipmentComponent.cpp)：装备和复制后的附着。
 - [ShooterCombatComponent.cpp](../../Source/ShooterGame/Private/Components/ShooterCombatComponent.cpp)：战斗请求和换弹。
+- [ShooterFirstPersonPresentationComponent.cpp](../../Source/ShooterGame/Private/Components/ShooterFirstPersonPresentationComponent.cpp)：第一人称视图、后坐力及动画。
 - [GA_FireWeapon.cpp](../../Source/ShooterGame/Private/AbilitySystem/Abilities/GA_FireWeapon.cpp)：连续开火、射线和伤害。
 
 ## 踩坑/变更
@@ -50,7 +51,7 @@ Combat 管换弹 Timer，完成后由 Inventory 补满弹匣，备弹无限。�
 - 第三人称非疾跑持枪将双侧 clavicle 在 Component Space 抬高 5 cm，再执行左手 FABRIK；疾跑时平滑撤去抬高，武器继续跟随右手附着。
 - 第三人称 Locomotion 输出后，以双侧 clavicle 为根叠加稳定持枪姿势，使用 Mesh Space Rotation Blend 保持枪口接近水平；移动、疾跑和跳跃继续驱动躯干与下肢，避免疾跑摆臂将枪带离身体。
 - 第三人称武器相对附着沿武器局部 Z 下调 2.5 cm，LeftHandGrip 沿同轴上调 2.5 cm，校准握把和护木与双手的对位；第一人称资源不受影响。
-- 第一人称换弹使用从原 Additive 动画及其参考姿势烘焙的完整姿势，避免叠加疾跑/移动姿势破坏手、枪和弹匣对位；时长仍为 3.133 秒。
+- AK47 规则换弹时长沿用 3.133 秒；开始时间与时长一同复制，表现等 Pawn 与装备就绪、Mesh Tick 启用后按当前进度播放，过期时不补播。缺动画资源仍按规则完成补弹。
 - 第一人称换弹 Montage 的 `ReloadAudio` Notify 轨在 0.433 秒播放退匣声、1.867 秒播放插匣声，声音随动画触发。音频位于 `Sound/Weapons/AK47/Reload`，来源及授权保存在 `assets/Audio/Weapons/AK47/Reload/ATTRIBUTION.txt`。
 - 跳跃拆分起跳、空中循环和落地，以 CharacterMovement 的离地/落地状态转移；移动蹲起直接混合站立与蹲走，状态机后接 Inertialization 处理转场中断。
 - 武器定义、装备指针和 Inventory 复制到达顺序不固定，依赖齐了再刷新附着。

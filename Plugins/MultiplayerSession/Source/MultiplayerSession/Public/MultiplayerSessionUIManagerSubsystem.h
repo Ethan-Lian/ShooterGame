@@ -9,7 +9,6 @@ class APlayerController;
 class ULobbyInvitePanelWidget;
 class UMenu;
 class UMultiplayerSessionRootWidget;
-class UMultiplayerInviteConfirmationWidget;
 class UUserWidget;
 
 UCLASS()
@@ -42,11 +41,6 @@ private:
 
 	void HandlePostLoadMap(UWorld* LoadedWorld);
 
-	UFUNCTION()
-	void HandleInviteConfirmationRequested(FString HostName);
-	void ClearInviteConfirmation();
-	void RestoreVisibleWidgetInputMode();
-
 	bool IsUsableLocalPlayerController(const APlayerController* PlayerController) const;
 	bool DoesWidgetBelongToPlayer(const UUserWidget* Widget, const APlayerController* PlayerController) const;
 	APlayerController* GetLocalPlayerController() const;
@@ -74,6 +68,4 @@ private:
 	UPROPERTY(Transient)
 	TObjectPtr<UMenu> MenuWidget;
 
-	UPROPERTY(Transient)
-	TObjectPtr<UMultiplayerInviteConfirmationWidget> InviteConfirmationWidget;
 };

@@ -8,6 +8,10 @@
 class APlayerCharacter;
 class AShooterPlayerState;
 class UAbilitySystemComponent;
+class UShooterPawnExtensionComponent;
+
+DECLARE_MULTICAST_DELEGATE_TwoParams(
+	FOnShooterPawnGameplayReadyChanged, UShooterPawnExtensionComponent*, bool);
 
 UENUM(BlueprintType)
 enum class EShooterPawnInitState : uint8
@@ -41,6 +45,8 @@ public:
 
 	UFUNCTION(BlueprintPure, Category = "Shooter|PawnLifecycle")
 	bool IsGameplayReady() const { return InitState == EShooterPawnInitState::GameplayReady; }
+
+	FOnShooterPawnGameplayReadyChanged OnGameplayReadyChanged;
 
 private:
 	APlayerCharacter* GetOwningPawn() const;

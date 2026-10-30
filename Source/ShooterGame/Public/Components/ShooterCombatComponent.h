@@ -4,7 +4,27 @@
 #include "ShooterCombatComponent.generated.h"
 
 class UAbilitySystemComponent;
+class UShooterInventoryComponent;
 class UShooterWeaponEquipmentComponent;
+
+USTRUCT()
+struct FShooterReloadState
+{
+	GENERATED_BODY()
+
+	UPROPERTY()
+	float StartServerTime = -1.f;
+
+	UPROPERTY()
+	float DurationSeconds = 0.f;
+
+	UPROPERTY()
+	uint32 Sequence = 0;
+
+	bool IsActive() const { return StartServerTime >= 0.f && DurationSeconds > 0.f; }
+};
+
+DECLARE_MULTICAST_DELEGATE(FOnShooterReloadStateChanged);
 
 UCLASS(ClassGroup = (ShooterGame), Blueprintable, BlueprintType, meta = (BlueprintSpawnableComponent))
 class SHOOTERGAME_API UShooterCombatComponent : public UActorComponent
@@ -51,7 +71,9 @@ public:
 
 	// Returns whether the fire input is currently held by this component.
 	bool IsFireInputPressed() const { return bIsFireInputPressed; }
-	bool IsReloading() const { return ReloadStartServerTime >= 0.f; }
+	bool IsReloading() const { return ReloadState.IsActive(); }
+	const FShooterReloadState& GetReloadState() const { return ReloadState; }
+	FOnShooterReloadStateChanged OnReloadStateChanged;
 	void StartReloadInput();
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 
@@ -60,17 +82,19 @@ private:
 	void FinishReload();
 	void CancelReload();
 	UFUNCTION()
-	void OnRep_ReloadStartServerTime();
+	void OnRep_ReloadState();
 	UFUNCTION(Server, Reliable)
 	void ServerReload();
 
-	UPROPERTY(ReplicatedUsing = OnRep_ReloadStartServerTime)
-	float ReloadStartServerTime = -1.f;
+	UPROPERTY(ReplicatedUsing = OnRep_ReloadState)
+	FShooterReloadState ReloadState;
 	FTimerHandle ReloadTimer;
 	int32 ReloadItemId = INDEX_NONE;
+	uint32 ReloadGeneration = 0;
 
 	// Resolves the owning character's PlayerState-hosted ASC.
 	UAbilitySystemComponent* GetOwningAbilitySystemComponent() const;
+	UShooterInventoryComponent* GetOwningInventoryComponent() const;
 
 	// Resolves the component that owns the equipped weapon and equip/drop logic.
 	UShooterWeaponEquipmentComponent* GetOwningWeaponEquipmentComponent() const;

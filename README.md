@@ -12,15 +12,16 @@ ShooterGame 是一个个人开发的多人射击项目。当前玩法包含移�
 
 - `PlayerState` 保存跨 Pawn 生命周期存在的玩家状态。
 - `Character` 代表当前身体和 ASC Avatar。
-- Gameplay Components 承担局部职责，不让 Character 变成 God Object。
+- Gameplay Components 分担战斗、移动、装备、Pawn 生命周期和本地第一人称表现。
 - GAS 负责能力、属性、状态 Tag、伤害和 GameplayCue。
-- 服务器裁决武器、伤害、死亡和重生等权威状态。
+- 服务器裁决开火、弹药、换弹、伤害、死亡和重生；客户端不预测射击。
 
 ## Features
 
 - 第三人称移动：移动、跳跃、蹲伏、瞄准、冲刺
 - 武器循环：服务器出生授予固定武器，死亡清理，重生重新授予
-- 战斗路径：服务器权威 Hitscan；弹药目前仅初始化数据，射击预测尚未实现
+- 战斗路径：服务器权威 Hitscan，弹匣弹药真实扣除、按武器规则换弹，备弹无限；射击预测尚未实现
+- 视角表现：本地拥有者看到第一人称双臂与武器，其他玩家看到第三人称身体和世界武器；GameplayCue 确认后播放本地开火反馈
 - GAS：Ability、Effect、Attribute、GameplayTag、GameplayCue
 - 生命周期：Possession、UnPossession、死亡、Pawn 销毁与重生
 - 多人会话：Steam Session、Lobby、Invite、Travel 原型插件
@@ -35,6 +36,9 @@ flowchart LR
     PC --> PAWN["PlayerCharacter<br/>current Avatar"]
     PAWN --> EXT["PawnExtension<br/>lifecycle coordination"]
     PAWN --> COMP["Combat / Movement / Equipment"]
+    PAWN --> FP["FirstPersonPresentation<br/>local view feedback"]
+    EXT --> READY["GameplayReady state"]
+    READY --> PC
     COMP --> ASC
     COMP --> INV
     ASC --> GAS["Abilities / Effects / Cues"]

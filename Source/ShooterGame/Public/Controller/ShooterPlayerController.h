@@ -12,6 +12,8 @@ class UShooterAbilitySystemComponent;
 class UShooterInputConfig;
 class UShooterCombatComponent;
 class UShooterMovementStateComponent;
+class UShooterPawnExtensionComponent;
+class AShooterHUD;
 struct FInputActionValue;
 
 UCLASS()
@@ -31,6 +33,10 @@ public:
 
 	// Notifies the screen HUD when local pawn ownership changes.
 	virtual void SetPawn(APawn* InPawn) override;
+	virtual void ClientSetHUD_Implementation(TSubclassOf<AHUD> NewHUDClass) override;
+
+	// Called when this controller's HUD has finished creating its widgets.
+	void NotifyHUDReady(AShooterHUD* ReadyHUD);
 
 	// Clears locally held actions before the results screen takes keyboard focus.
 	void ClearMatchInput();
@@ -62,10 +68,14 @@ protected:
 private:
 	// Pushes the current pawn into the HUD after local possession changes.
 	void NotifyHUDObservedPawnChanged();
+	void UnbindObservedPawnReadiness();
+	void HandleObservedPawnReadinessChanged(UShooterPawnExtensionComponent* Extension, bool bGameplayReady);
 	void ResetDeathView();
 	void FadeOutDeathView();
 	FTimerHandle DeathViewFadeTimer;
 	TWeakObjectPtr<APawn> DeathViewPawn;
+	TWeakObjectPtr<UShooterPawnExtensionComponent> ObservedPawnExtension;
+	FDelegateHandle PawnReadinessChangedDelegateHandle;
 	bool bDeathViewActive = false;
 
 	// Resolves the controlled pawn as the project-specific player character type.

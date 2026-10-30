@@ -161,7 +161,10 @@ void AShooterHUD::BeginPlay()
 	}
 
 	CreateHUDWidgets();
-	SetObservedPawn(PlayerOwner != nullptr ? PlayerOwner->GetPawn() : nullptr);
+	if (AShooterPlayerController* ShooterController = Cast<AShooterPlayerController>(PlayerOwner))
+	{
+		ShooterController->NotifyHUDReady(this);
+	}
 }
 
 void AShooterHUD::EndPlay(const EEndPlayReason::Type EndPlayReason)

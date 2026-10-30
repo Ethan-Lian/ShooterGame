@@ -29,9 +29,10 @@ public:
 	bool CloseSessionJoining();
 	bool IsBusy() const { return ActiveOperationId != 0; }
 	bool HasSession() const;
+	int32 GetSessionCapacity() const;
 	bool RefreshOnlineSessionInterface();
 
-	UFUNCTION(BlueprintCallable, Category = "Multiplayer Sessions")
+	// Platform operation only. Room policy and the Blueprint command belong to Flow.
 	bool ShowSteamInviteUI();
 
 	FMultiplayerOnCreateSessionComplete MultiplayerOnCreateSessionCompleteDelegate;

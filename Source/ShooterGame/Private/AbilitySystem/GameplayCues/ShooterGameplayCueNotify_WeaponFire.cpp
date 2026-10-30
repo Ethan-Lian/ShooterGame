@@ -6,6 +6,7 @@
 #include "NiagaraFunctionLibrary.h"
 #include "NiagaraComponent.h"
 #include "ShooterGame.h"
+#include "Components/ShooterFirstPersonPresentationComponent.h"
 #include "Weapon/ShooterWeaponEquipmentActor.h"
 #include "Weapon/WeaponDataAsset.h"
 #include "Character/PlayerCharacter.h"
@@ -20,7 +21,10 @@ bool UShooterGameplayCueNotify_WeaponFire::OnExecute_Implementation(AActor* MyTa
 	Super::OnExecute_Implementation(MyTarget, Parameters);
 	if (APlayerCharacter* Pawn = Cast<APlayerCharacter>(Parameters.Instigator.Get()))
 	{
-		Pawn->PlayFirstPersonFire();
+		if (UShooterFirstPersonPresentationComponent* Presentation = Pawn->GetFirstPersonPresentationComponent())
+		{
+			Presentation->PlayConfirmedFire();
+		}
 	}
 
 	AShooterWeaponEquipmentActor* Weapon = nullptr;
@@ -49,14 +53,18 @@ bool UShooterGameplayCueNotify_WeaponFire::OnExecute_Implementation(AActor* MyTa
 	// Niagara emits along +X; the world muzzle socket aligns +Z with the barrel.
 	FRotator CueRotation(90.f, 0.f, 0.f);
 	bool bFirstPersonCue = false;
-	if (APlayerCharacter* Pawn = Cast<APlayerCharacter>(Parameters.Instigator.Get());
-		Pawn != nullptr && Pawn->IsLocallyControlled() && Pawn->GetFirstPersonWeapon()->IsVisible())
+	if (APlayerCharacter* Pawn = Cast<APlayerCharacter>(Parameters.Instigator.Get()); Pawn != nullptr)
 	{
-		CueMesh = Pawn->GetFirstPersonWeapon();
-		CueSocket = TEXT("FP_Muzzle");
-		// Keep the first-person rifle's existing flash orientation.
-		CueRotation = FRotator(0.f, 0.f, 90.f);
-		bFirstPersonCue = true;
+		if (UShooterFirstPersonPresentationComponent* Presentation = Pawn->GetFirstPersonPresentationComponent();
+			Presentation != nullptr && Pawn->IsLocallyControlled()
+			&& Presentation->GetFirstPersonWeapon() != nullptr && Presentation->GetFirstPersonWeapon()->IsVisible())
+		{
+			CueMesh = Presentation->GetFirstPersonWeapon();
+			CueSocket = TEXT("FP_Muzzle");
+			// Keep the first-person rifle's existing flash orientation.
+			CueRotation = FRotator(0.f, 0.f, 90.f);
+			bFirstPersonCue = true;
+		}
 	}
 	bool bSpawnedCueEffect = false;
 	if (FireConfig.MuzzleFlashEffect != nullptr)

@@ -8,7 +8,10 @@
 #include "Engine/PendingNetGame.h"
 #include "Engine/World.h"
 #include "GameFramework/GameModeBase.h"
+#include "GameFramework/GameSession.h"
+#include "GameFramework/GameStateBase.h"
 #include "GameFramework/PlayerController.h"
+#include "GameFramework/PlayerState.h"
 #include "Kismet/GameplayStatics.h"
 #include "Kismet/KismetSystemLibrary.h"
 #include "Misc/PackageName.h"
@@ -41,6 +44,15 @@ void UMultiplayerSessionFlowSubsystem::Initialize(FSubsystemCollectionBase& Coll
 	Sessions->OnInviteAccepted.AddUObject(this, &ThisClass::HandleInviteAccepted);
 	BindLocalPlayerControllerChanged();
 	PostLoadMapHandle = FCoreUObjectDelegates::PostLoadMapWithWorld.AddUObject(this, &ThisClass::HandlePostLoadMap);
+	// PIE duplicates its initial server world instead of loading it through LoadMap.
+	WorldInitializedActorsHandle = FWorldDelegates::OnWorldInitializedActors.AddWeakLambda(
+		this, [this](const UWorld::FActorsInitializedParams& Params)
+		{
+			if (Params.World->WorldType == EWorldType::PIE)
+			{
+				HandlePostLoadMap(Params.World);
+			}
+		});
 	if (GEngine)
 	{
 		NetworkFailureHandle = GEngine->OnNetworkFailure().AddUObject(this, &ThisClass::HandleNetworkFailure);
@@ -60,6 +72,7 @@ void UMultiplayerSessionFlowSubsystem::Deinitialize()
 	WorldReadyTickerHandle.Reset();
 	RecoveryTickerHandle.Reset();
 	FCoreUObjectDelegates::PostLoadMapWithWorld.Remove(PostLoadMapHandle);
+	FWorldDelegates::OnWorldInitializedActors.Remove(WorldInitializedActorsHandle);
 	if (ULocalPlayer* LocalPlayer = ControllerEventLocalPlayer.Get())
 	{
 		LocalPlayer->OnPlayerControllerChanged().Remove(PlayerControllerChangedHandle);
@@ -78,19 +91,19 @@ void UMultiplayerSessionFlowSubsystem::Deinitialize()
 		Sessions->OnSessionJoiningClosed.RemoveAll(this);
 		Sessions->OnInviteAccepted.RemoveAll(this);
 	}
-	PendingInvite = FOnlineSessionSearchResult();
 	Sessions = nullptr;
 	Super::Deinitialize();
 }
 
 bool UMultiplayerSessionFlowSubsystem::IsBusy() const
 {
-	return bDeinitializing || bRecoveryRequested || (Sessions && Sessions->IsBusy())
+	return bDeinitializing || (Sessions && Sessions->IsBusy())
 		|| State == EMultiplayerSessionFlowState::CreatingSession
 		|| State == EMultiplayerSessionFlowState::JoiningSession
 		|| State == EMultiplayerSessionFlowState::StartingGame
 		|| State == EMultiplayerSessionFlowState::Traveling
-		|| State == EMultiplayerSessionFlowState::Leaving;
+		|| State == EMultiplayerSessionFlowState::Leaving
+		|| State == EMultiplayerSessionFlowState::Recovering;
 }
 
 APlayerController* UMultiplayerSessionFlowSubsystem::GetLocalPlayerController() const
@@ -110,30 +123,44 @@ bool UMultiplayerSessionFlowSubsystem::HasGameConnection() const
 bool UMultiplayerSessionFlowSubsystem::HostGame(int32 NumPublicConnections, FString MatchType, FString LobbyMapPath)
 {
 	if (IsBusy() || State != EMultiplayerSessionFlowState::Idle || !GetLocalPlayerController()
-		|| HasGameConnection() || NumPublicConnections < 1)
+		|| HasGameConnection())
 	{
 		ReportError(LOCTEXT("CannotHost", "Cannot create a room in the current state."));
+		return false;
+	}
+	const int32 MaxPlayers = GetDefault<AGameSession>()->MaxPlayers;
+	if (NumPublicConnections == 0)
+	{
+		NumPublicConnections = MaxPlayers;
+	}
+	if (NumPublicConnections < 1 || NumPublicConnections > MaxPlayers)
+	{
+		ReportError(FText::Format(LOCTEXT("InvalidCapacity", "Room capacity must be between 1 and {0}."), FText::AsNumber(MaxPlayers)));
 		return false;
 	}
 	Sessions->RefreshOnlineSessionInterface();
 	if (Sessions->HasSession())
 	{
-		ReportError(LOCTEXT("SessionStillExists", "Leave the existing session before creating another room."));
+		LastError = LOCTEXT("SessionStillExists", "Leave the existing session before creating another room.");
 		SetState(EMultiplayerSessionFlowState::CleanupFailed);
 		return false;
 	}
-	HostedLobbyMap = LobbyMapPath.IsEmpty()
+	const FString LobbyMap = LobbyMapPath.IsEmpty()
 		? GetDefault<UMultiplayerSessionSettings>()->LobbyMap.ToSoftObjectPath().GetLongPackageName() : LobbyMapPath;
-	if (!ValidateMap(HostedLobbyMap))
+	if (const FText MapError = GetMapValidationError(LobbyMap); !MapError.IsEmpty())
 	{
+		ReportError(MapError);
 		return false;
 	}
 	LastError = FText::GetEmpty();
-	PendingInvite = FOnlineSessionSearchResult();
-	SetState(EMultiplayerSessionFlowState::CreatingSession);
+	PendingTravel = FTravelRequest{ETravelDestination::Lobby, LobbyMap};
+	if (!SetState(EMultiplayerSessionFlowState::CreatingSession))
+	{
+		return true;
+	}
 	if (!Sessions->CreateSession(NumPublicConnections, MatchType))
 	{
-		ReportError(LOCTEXT("CreateNotAdmitted", "Could not start session creation. Check the online service and local player."));
+		LastError = LOCTEXT("CreateNotAdmitted", "Could not start session creation. Check the online service and local player.");
 		SetState(EMultiplayerSessionFlowState::Idle);
 		return false;
 	}
@@ -142,7 +169,7 @@ bool UMultiplayerSessionFlowSubsystem::HostGame(int32 NumPublicConnections, FStr
 
 void UMultiplayerSessionFlowSubsystem::HandleCreateSessionComplete(bool bWasSuccessful)
 {
-	if (State != EMultiplayerSessionFlowState::CreatingSession || ContinueRecoveryIfRequested())
+	if (bDeinitializing || ContinueRecoveryIfRequested() || State != EMultiplayerSessionFlowState::CreatingSession)
 	{
 		return;
 	}
@@ -159,9 +186,13 @@ void UMultiplayerSessionFlowSubsystem::HandleCreateSessionComplete(bool bWasSucc
 	}
 	// Only a newly created room reopens admission; round restarts keep it closed.
 	bAcceptingNewPlayers = true;
-	BeginTravel(ETravelDestination::Lobby, HostedLobbyMap);
-	if (!World->ServerTravel(HostedLobbyMap + TEXT("?listen"))
-		&& State == EMultiplayerSessionFlowState::Traveling && !bRecoveryRequested)
+	check(PendingTravel.IsSet());
+	const FString LobbyMap = PendingTravel->MapPath;
+	if (!BeginTravel(*PendingTravel) || GetWorld() != World)
+	{
+		return;
+	}
+	if (!World->ServerTravel(LobbyMap + TEXT("?listen")) && IsTravelingTo(ETravelDestination::Lobby))
 	{
 		RequestRecovery(LOCTEXT("LobbyTravelRejected", "Could not open the lobby."));
 	}
@@ -169,14 +200,15 @@ void UMultiplayerSessionFlowSubsystem::HandleCreateSessionComplete(bool bWasSucc
 
 bool UMultiplayerSessionFlowSubsystem::StartHostedGame()
 {
-	if (IsBusy() || State != EMultiplayerSessionFlowState::Lobby || !CanInviteFriends())
+	if (!CanStartHostedGame())
 	{
 		ReportError(LOCTEXT("CannotStart", "Only the room host can start the game from the lobby."));
 		return false;
 	}
 	const FString MapPath = GetDefault<UMultiplayerSessionSettings>()->GameplayMap.ToSoftObjectPath().GetLongPackageName();
-	if (!ValidateMap(MapPath))
+	if (const FText MapError = GetMapValidationError(MapPath); !MapError.IsEmpty())
 	{
+		ReportError(MapError);
 		return false;
 	}
 	UWorld* World = GetWorld();
@@ -188,11 +220,9 @@ bool UMultiplayerSessionFlowSubsystem::StartHostedGame()
 	}
 	LastError = FText::GetEmpty();
 	bAcceptingNewPlayers = false;
-	ExpectedMap = MapPath;
+	PendingTravel = FTravelRequest{ETravelDestination::Game, MapPath};
 	UE_LOG(LogMultiplayerSessionFlow, Log, TEXT("New player admission closed; updating the online session before gameplay travel."));
-	SetState(EMultiplayerSessionFlowState::StartingGame);
-	// State observers can synchronously request recovery or tear down the subsystem.
-	if (bDeinitializing || bRecoveryRequested || State != EMultiplayerSessionFlowState::StartingGame)
+	if (!SetState(EMultiplayerSessionFlowState::StartingGame))
 	{
 		return true;
 	}
@@ -205,7 +235,7 @@ bool UMultiplayerSessionFlowSubsystem::StartHostedGame()
 
 void UMultiplayerSessionFlowSubsystem::HandleSessionJoiningClosed(bool bWasSuccessful)
 {
-	if (bDeinitializing || State != EMultiplayerSessionFlowState::StartingGame || ContinueRecoveryIfRequested())
+	if (bDeinitializing || ContinueRecoveryIfRequested() || State != EMultiplayerSessionFlowState::StartingGame)
 	{
 		return;
 	}
@@ -221,15 +251,14 @@ void UMultiplayerSessionFlowSubsystem::HandleSessionJoiningClosed(bool bWasSucce
 		RequestRecovery(LOCTEXT("StartWorldMissing", "The host world is unavailable after closing room joining."));
 		return;
 	}
-	const FString MapPath = ExpectedMap;
+	check(PendingTravel.IsSet());
+	const FString MapPath = PendingTravel->MapPath;
 	GameMode->bUseSeamlessTravel = true;
-	BeginTravel(ETravelDestination::Game, MapPath);
-	if (bDeinitializing || bRecoveryRequested || State != EMultiplayerSessionFlowState::Traveling
-		|| TravelDestination != ETravelDestination::Game || GetWorld() != World)
+	if (!BeginTravel(*PendingTravel) || GetWorld() != World)
 	{
 		return;
 	}
-	if (!World->ServerTravel(MapPath) && State == EMultiplayerSessionFlowState::Traveling && !bRecoveryRequested)
+	if (!World->ServerTravel(MapPath) && IsTravelingTo(ETravelDestination::Game))
 	{
 		RequestRecovery(LOCTEXT("GameTravelRejected", "The game could not start. Returning to the menu."));
 	}
@@ -237,10 +266,42 @@ void UMultiplayerSessionFlowSubsystem::HandleSessionJoiningClosed(bool bWasSucce
 
 bool UMultiplayerSessionFlowSubsystem::CanInviteFriends() const
 {
+	if (!CanStartHostedGame())
+	{
+		return false;
+	}
+	const AGameStateBase* GameState = GetWorld()->GetGameState();
+	if (!GameState)
+	{
+		return false;
+	}
+	int32 MemberCount = 0;
+	for (const APlayerState* Player : GameState->PlayerArray)
+	{
+		if (IsValid(Player) && !Player->IsInactive())
+		{
+			++MemberCount;
+		}
+	}
+	return MemberCount < GetSessionCapacity();
+}
+
+bool UMultiplayerSessionFlowSubsystem::CanStartHostedGame() const
+{
 	const UWorld* World = GetWorld();
 	return !IsBusy() && State == EMultiplayerSessionFlowState::Lobby && IsAcceptingNewPlayers()
 		&& World && World->GetNetMode() == NM_ListenServer && GetLocalPlayerController()
 		&& Sessions && Sessions->HasSession();
+}
+
+bool UMultiplayerSessionFlowSubsystem::InviteFriends()
+{
+	return CanInviteFriends() && Sessions->ShowSteamInviteUI();
+}
+
+int32 UMultiplayerSessionFlowSubsystem::GetSessionCapacity() const
+{
+	return Sessions ? Sessions->GetSessionCapacity() : 0;
 }
 
 void UMultiplayerSessionFlowSubsystem::HandleInviteAccepted(bool bWasSuccessful, const FOnlineSessionSearchResult& InviteResult)
@@ -251,46 +312,27 @@ void UMultiplayerSessionFlowSubsystem::HandleInviteAccepted(bool bWasSuccessful,
 	}
 	if (!bWasSuccessful)
 	{
-		ReportError(LOCTEXT("InvalidInvite", "The Steam invitation is no longer valid."));
+		ReportError(LOCTEXT("InvalidInvite", "Steam 邀请已失效，请让好友重新邀请。"));
 		return;
 	}
-	if (IsBusy() || State == EMultiplayerSessionFlowState::CleanupFailed)
+	if (State == EMultiplayerSessionFlowState::CleanupFailed)
 	{
-		ReportError(LOCTEXT("InviteWhileBusy", "Finish the current session operation before accepting another invitation."));
+		ReportError(LOCTEXT("InviteNeedsCleanup", "请先重试离开房间，完成清理后再接受邀请。"));
 		return;
 	}
-	if (State == EMultiplayerSessionFlowState::Idle && !Sessions->HasSession() && !HasGameConnection())
+	if (IsBusy())
 	{
-		BeginJoinSession(InviteResult);
+		ReportError(LOCTEXT("InviteWhileBusy", "当前联机操作尚未完成，请稍后重新接受邀请。"));
 		return;
 	}
-	// Never tear down an active room merely because the platform emitted an invite event.
-	PendingInvite = InviteResult;
-	ReportError(LOCTEXT("InviteNeedsConfirmation", "An invitation is pending. Confirm leaving the current room to join it."));
-	OnInviteConfirmationRequested.Broadcast(InviteResult.Session.OwningUserName);
-}
-
-bool UMultiplayerSessionFlowSubsystem::ConfirmPendingInvite()
-{
-	if (IsBusy() || State == EMultiplayerSessionFlowState::CleanupFailed || !PendingInvite.IsValid())
+	const FString MenuMap = GetDefault<UMultiplayerSessionSettings>()->MenuMap.ToSoftObjectPath().GetLongPackageName();
+	if (State != EMultiplayerSessionFlowState::Idle || Sessions->HasSession() || HasGameConnection()
+		|| !IsWorldMap(GetWorld(), MenuMap))
 	{
-		return false;
-	}
-	LastError = FText::GetEmpty();
-	AfterLeave = EAfterLeave::JoinInvite;
-	BeginCleanup();
-	return true;
-}
-
-void UMultiplayerSessionFlowSubsystem::DeclinePendingInvite()
-{
-	if (AfterLeave == EAfterLeave::JoinInvite || !PendingInvite.IsValid())
-	{
+		ReportError(LOCTEXT("InviteRequiresMenu", "请先离开当前房间，返回主菜单后再接受邀请。"));
 		return;
 	}
-	PendingInvite = FOnlineSessionSearchResult();
-	LastError = FText::GetEmpty();
-	OnStateChanged.Broadcast(State, LastError);
+	BeginJoinSession(InviteResult);
 }
 
 bool UMultiplayerSessionFlowSubsystem::BeginJoinSession(const FOnlineSessionSearchResult& InviteResult)
@@ -302,10 +344,13 @@ bool UMultiplayerSessionFlowSubsystem::BeginJoinSession(const FOnlineSessionSear
 		return false;
 	}
 	LastError = FText::GetEmpty();
-	SetState(EMultiplayerSessionFlowState::JoiningSession);
+	if (!SetState(EMultiplayerSessionFlowState::JoiningSession))
+	{
+		return true;
+	}
 	if (!Sessions->JoinSession(InviteResult))
 	{
-		ReportError(LOCTEXT("JoinNotAdmitted", "Could not start joining the room."));
+		LastError = LOCTEXT("JoinNotAdmitted", "Could not start joining the room.");
 		SetState(EMultiplayerSessionFlowState::Idle);
 		return false;
 	}
@@ -314,7 +359,7 @@ bool UMultiplayerSessionFlowSubsystem::BeginJoinSession(const FOnlineSessionSear
 
 void UMultiplayerSessionFlowSubsystem::HandleJoinSessionComplete(EOnJoinSessionCompleteResult::Type Result, const FString& Address)
 {
-	if (State != EMultiplayerSessionFlowState::JoiningSession || ContinueRecoveryIfRequested())
+	if (bDeinitializing || ContinueRecoveryIfRequested() || State != EMultiplayerSessionFlowState::JoiningSession)
 	{
 		return;
 	}
@@ -343,7 +388,10 @@ void UMultiplayerSessionFlowSubsystem::HandleJoinSessionComplete(EOnJoinSessionC
 		RequestRecovery(LOCTEXT("JoinTravelUnavailable", "The local player cannot connect to the room."));
 		return;
 	}
-	BeginTravel(ETravelDestination::Session, FString());
+	if (!BeginTravel({ETravelDestination::Session, FString()}) || Controller != GetLocalPlayerController())
+	{
+		return;
+	}
 	Controller->ClientTravel(Address, TRAVEL_Absolute);
 }
 
@@ -354,9 +402,7 @@ bool UMultiplayerSessionFlowSubsystem::LeaveSession()
 		return false;
 	}
 	LastError = FText::GetEmpty();
-	PendingInvite = FOnlineSessionSearchResult();
-	AfterLeave = EAfterLeave::Menu;
-	BeginCleanup();
+	BeginCleanup(EAfterLeave::Menu);
 	return true;
 }
 
@@ -367,20 +413,18 @@ bool UMultiplayerSessionFlowSubsystem::QuitToDesktop()
 		return false;
 	}
 	LastError = FText::GetEmpty();
-	PendingInvite = FOnlineSessionSearchResult();
-	AfterLeave = EAfterLeave::Quit;
-	BeginCleanup();
+	BeginCleanup(EAfterLeave::Quit);
 	return true;
 }
 
-void UMultiplayerSessionFlowSubsystem::BeginCleanup()
+void UMultiplayerSessionFlowSubsystem::BeginCleanup(EAfterLeave Destination)
 {
 	bAcceptingNewPlayers = false;
-	bRecoveryRequested = false;
-	bSessionCleanupFailed = false;
-	TravelDestination = ETravelDestination::None;
-	ExpectedMap.Reset();
-	SetState(EMultiplayerSessionFlowState::Leaving);
+	LeaveContext = FLeaveContext{Destination};
+	if (!SetState(EMultiplayerSessionFlowState::Leaving))
+	{
+		return;
+	}
 	if (!Sessions->DestroySession())
 	{
 		HandleDestroySessionComplete(false);
@@ -393,20 +437,22 @@ void UMultiplayerSessionFlowSubsystem::HandleDestroySessionComplete(bool bWasSuc
 	{
 		return;
 	}
-	if (AfterLeave == EAfterLeave::Quit)
+	check(LeaveContext.IsSet());
+	if (LeaveContext->Destination == EAfterLeave::Quit)
 	{
 		// Exiting the process also closes the connection if OSS cleanup reports failure.
 		UKismetSystemLibrary::QuitGame(GetGameInstance(), GetLocalPlayerController(), EQuitPreference::Quit, false);
 		return;
 	}
-	bSessionCleanupFailed = !bWasSuccessful;
+	LeaveContext->bSessionCleanupFailed = !bWasSuccessful;
 	if (!bWasSuccessful)
 	{
-		PendingInvite = FOnlineSessionSearchResult();
-		AfterLeave = EAfterLeave::Menu;
 		const FText CleanupError = LOCTEXT("CleanupFailed", "Session cleanup failed. Retry leaving before joining again.");
-		ReportError(LastError.IsEmpty() ? CleanupError
-			: FText::Format(LOCTEXT("FailureAndCleanup", "{0}\n{1}"), LastError, CleanupError));
+		if (!ReportError(LastError.IsEmpty() ? CleanupError
+			: FText::Format(LOCTEXT("FailureAndCleanup", "{0}\n{1}"), LastError, CleanupError)))
+		{
+			return;
+		}
 	}
 	// Returning locally also closes the gameplay connection, even if OSS cleanup needs a retry.
 	ReturnToMenu();
@@ -416,9 +462,10 @@ void UMultiplayerSessionFlowSubsystem::ReturnToMenu()
 {
 	const FString MenuMap = GetDefault<UMultiplayerSessionSettings>()->MenuMap.ToSoftObjectPath().GetLongPackageName();
 	UWorld* World = GetWorld();
-	if (!World || !ValidateMap(MenuMap))
+	const FText MapError = GetMapValidationError(MenuMap);
+	if (!World || !MapError.IsEmpty())
 	{
-		AfterLeave = EAfterLeave::Menu;
+		LastError = World ? MapError : LOCTEXT("MenuWorldMissing", "The local world is unavailable while returning to the menu.");
 		SetState(EMultiplayerSessionFlowState::CleanupFailed);
 		return;
 	}
@@ -428,90 +475,66 @@ void UMultiplayerSessionFlowSubsystem::ReturnToMenu()
 		FinishReturnToMenu();
 		return;
 	}
-	BeginTravel(ETravelDestination::Menu, MenuMap);
-	UGameplayStatics::OpenLevel(World, FName(*MenuMap));
+	if (BeginTravel({ETravelDestination::Menu, MenuMap}) && GetWorld() == World)
+	{
+		UGameplayStatics::OpenLevel(World, FName(*MenuMap));
+	}
 }
 
 void UMultiplayerSessionFlowSubsystem::FinishReturnToMenu()
 {
-	TravelDestination = ETravelDestination::None;
-	ExpectedMap.Reset();
-	HostedLobbyMap.Reset();
-	if (bSessionCleanupFailed)
-	{
-		SetState(EMultiplayerSessionFlowState::CleanupFailed);
-		return;
-	}
-	const bool bJoinInvite = AfterLeave == EAfterLeave::JoinInvite;
-	const FOnlineSessionSearchResult InviteResult = PendingInvite;
-	PendingInvite = FOnlineSessionSearchResult();
-	AfterLeave = EAfterLeave::Menu;
-	if (bJoinInvite)
-	{
-		// Reserve the next stage without publishing an idle gap that could admit another command.
-		State = EMultiplayerSessionFlowState::Idle;
-		if (!BeginJoinSession(InviteResult))
-		{
-			SetState(EMultiplayerSessionFlowState::Idle);
-		}
-	}
-	else
-	{
-		SetState(EMultiplayerSessionFlowState::Idle);
-	}
+	check(LeaveContext.IsSet());
+	SetState(LeaveContext->bSessionCleanupFailed
+		? EMultiplayerSessionFlowState::CleanupFailed : EMultiplayerSessionFlowState::Idle);
 }
 
 void UMultiplayerSessionFlowSubsystem::RequestRecovery(const FText& Error)
 {
-	if (bDeinitializing || bRecoveryRequested || State == EMultiplayerSessionFlowState::Leaving)
+	if (bDeinitializing || State == EMultiplayerSessionFlowState::Recovering || State == EMultiplayerSessionFlowState::Leaving)
 	{
 		return;
 	}
-	bRecoveryRequested = true;
 	bAcceptingNewPlayers = false;
-	PendingInvite = FOnlineSessionSearchResult();
-	AfterLeave = EAfterLeave::Menu;
-	ReportError(Error);
-	if (bDeinitializing)
-	{
-		return;
-	}
+	LastError = Error;
 	// Engine failure delegates run before default disconnect handling; defer across worlds.
 	RecoveryTickerHandle = FTSTicker::GetCoreTicker().AddTicker(
 		FTickerDelegate::CreateUObject(this, &ThisClass::TickRecovery));
+	SetState(EMultiplayerSessionFlowState::Recovering);
 }
 
 bool UMultiplayerSessionFlowSubsystem::TickRecovery(float DeltaTime)
 {
 	RecoveryTickerHandle.Reset();
-	if (!bDeinitializing && bRecoveryRequested && !Sessions->IsBusy())
+	if (!bDeinitializing && State == EMultiplayerSessionFlowState::Recovering && !Sessions->IsBusy())
 	{
-		BeginCleanup();
+		BeginCleanup(EAfterLeave::Menu);
 	}
 	return false;
 }
 
 bool UMultiplayerSessionFlowSubsystem::ContinueRecoveryIfRequested()
 {
-	if (!bRecoveryRequested)
+	if (State != EMultiplayerSessionFlowState::Recovering)
 	{
 		return false;
 	}
 	if (!RecoveryTickerHandle.IsValid())
 	{
-		BeginCleanup();
+		BeginCleanup(EAfterLeave::Menu);
 	}
 	return true;
 }
 
-void UMultiplayerSessionFlowSubsystem::BeginTravel(ETravelDestination Destination, const FString& MapPath)
+bool UMultiplayerSessionFlowSubsystem::BeginTravel(FTravelRequest Request)
 {
-	FTSTicker::RemoveTicker(WorldReadyTickerHandle);
-	WorldReadyTickerHandle.Reset();
-	ReadyWorld.Reset();
-	TravelDestination = Destination;
-	ExpectedMap = MapPath;
-	SetState(EMultiplayerSessionFlowState::Traveling);
+	PendingTravel = MoveTemp(Request);
+	return SetState(EMultiplayerSessionFlowState::Traveling);
+}
+
+bool UMultiplayerSessionFlowSubsystem::IsTravelingTo(ETravelDestination Destination) const
+{
+	return !bDeinitializing && State == EMultiplayerSessionFlowState::Traveling
+		&& PendingTravel.IsSet() && PendingTravel->Destination == Destination;
 }
 
 void UMultiplayerSessionFlowSubsystem::HandlePostLoadMap(UWorld* LoadedWorld)
@@ -564,18 +587,19 @@ bool UMultiplayerSessionFlowSubsystem::TickWorldReady(float DeltaTime)
 {
 	WorldReadyTickerHandle.Reset();
 	UWorld* World = ReadyWorld.Get();
-	if (bDeinitializing || bRecoveryRequested || !World || World != GetWorld())
+	if (bDeinitializing || State == EMultiplayerSessionFlowState::Recovering || !World || World != GetWorld())
 	{
 		return false;
 	}
 	if (State == EMultiplayerSessionFlowState::Traveling)
 	{
-		if (!ExpectedMap.IsEmpty() && !IsWorldMap(World, ExpectedMap))
+		check(PendingTravel.IsSet());
+		if (!PendingTravel->MapPath.IsEmpty() && !IsWorldMap(World, PendingTravel->MapPath))
 		{
 			return false;
 		}
 		APlayerController* Controller = GetLocalPlayerController();
-		const ETravelDestination Destination = TravelDestination;
+		const ETravelDestination Destination = PendingTravel->Destination;
 		if (Destination == ETravelDestination::Session)
 		{
 			const UNetDriver* NetDriver = World->GetNetDriver();
@@ -600,8 +624,6 @@ bool UMultiplayerSessionFlowSubsystem::TickWorldReady(float DeltaTime)
 			FinishReturnToMenu();
 			return false;
 		}
-		TravelDestination = ETravelDestination::None;
-		ExpectedMap.Reset();
 		const FString LobbyMap = GetDefault<UMultiplayerSessionSettings>()->LobbyMap.ToSoftObjectPath().GetLongPackageName();
 		SetState(Destination == ETravelDestination::Lobby || IsWorldMap(World, LobbyMap)
 			? EMultiplayerSessionFlowState::Lobby : EMultiplayerSessionFlowState::InGame);
@@ -655,7 +677,7 @@ void UMultiplayerSessionFlowSubsystem::HandleNetworkFailure(UWorld* World, UNetD
 		return; // A departing client must not close the host's room.
 	}
 	if (State == EMultiplayerSessionFlowState::Leaving
-		|| (State == EMultiplayerSessionFlowState::Traveling && TravelDestination == ETravelDestination::Menu))
+		|| IsTravelingTo(ETravelDestination::Menu))
 	{
 		return;
 	}
@@ -669,39 +691,74 @@ void UMultiplayerSessionFlowSubsystem::HandleTravelFailure(UWorld* World, ETrave
 		return;
 	}
 	const FText Message = FText::Format(LOCTEXT("TravelFailure", "Map travel failed: {0}"), FText::FromString(Error));
-	if (TravelDestination == ETravelDestination::Menu)
+	if (IsTravelingTo(ETravelDestination::Menu))
 	{
-		TravelDestination = ETravelDestination::None;
-		AfterLeave = EAfterLeave::Menu;
-		ReportError(Message);
+		LastError = Message;
 		SetState(EMultiplayerSessionFlowState::CleanupFailed);
 		return;
 	}
 	RequestRecovery(Message);
 }
 
-bool UMultiplayerSessionFlowSubsystem::ValidateMap(const FString& MapPath)
+FText UMultiplayerSessionFlowSubsystem::GetMapValidationError(const FString& MapPath) const
 {
 	if (!FPackageName::IsValidLongPackageName(MapPath) || !FPackageName::DoesPackageExist(MapPath))
 	{
-		ReportError(FText::Format(LOCTEXT("InvalidMap", "Configure an existing map in Multiplayer Session settings: {0}"), FText::FromString(MapPath)));
-		return false;
+		return FText::Format(LOCTEXT("InvalidMap", "Configure an existing map in Multiplayer Session settings: {0}"), FText::FromString(MapPath));
 	}
-	return true;
+	return FText::GetEmpty();
 }
 
-void UMultiplayerSessionFlowSubsystem::SetState(EMultiplayerSessionFlowState NewState)
+bool UMultiplayerSessionFlowSubsystem::SetState(EMultiplayerSessionFlowState NewState)
 {
+	if (NewState != EMultiplayerSessionFlowState::CreatingSession
+		&& NewState != EMultiplayerSessionFlowState::StartingGame
+		&& NewState != EMultiplayerSessionFlowState::Traveling)
+	{
+		PendingTravel.Reset();
+	}
+	if (NewState != EMultiplayerSessionFlowState::Leaving
+		&& !(NewState == EMultiplayerSessionFlowState::Traveling
+			&& PendingTravel.IsSet() && PendingTravel->Destination == ETravelDestination::Menu))
+	{
+		LeaveContext.Reset();
+	}
+	check(NewState != EMultiplayerSessionFlowState::CreatingSession
+		|| (PendingTravel.IsSet() && PendingTravel->Destination == ETravelDestination::Lobby));
+	check(NewState != EMultiplayerSessionFlowState::StartingGame
+		|| (PendingTravel.IsSet() && PendingTravel->Destination == ETravelDestination::Game));
+	check(NewState != EMultiplayerSessionFlowState::Traveling || PendingTravel.IsSet());
+	check(NewState != EMultiplayerSessionFlowState::Leaving || LeaveContext.IsSet());
+	check(NewState != EMultiplayerSessionFlowState::Traveling
+		|| PendingTravel->Destination != ETravelDestination::Menu || LeaveContext.IsSet());
+	if (NewState == EMultiplayerSessionFlowState::Traveling
+		|| NewState == EMultiplayerSessionFlowState::Leaving
+		|| NewState == EMultiplayerSessionFlowState::Recovering)
+	{
+		FTSTicker::RemoveTicker(WorldReadyTickerHandle);
+		WorldReadyTickerHandle.Reset();
+		ReadyWorld.Reset();
+	}
 	State = NewState;
-	UE_LOG(LogMultiplayerSessionFlow, Log, TEXT("Session flow state=%d"), static_cast<int32>(State));
-	OnStateChanged.Broadcast(State, LastError);
+	++StateRevision;
+	UE_LOG(LogMultiplayerSessionFlow, Log, TEXT("Session flow state=%d error=%s"), static_cast<int32>(State), *LastError.ToString());
+	return BroadcastStateChanged();
 }
 
-void UMultiplayerSessionFlowSubsystem::ReportError(const FText& Error)
+bool UMultiplayerSessionFlowSubsystem::ReportError(const FText& Error)
 {
 	LastError = Error;
 	UE_LOG(LogMultiplayerSessionFlow, Warning, TEXT("%s"), *Error.ToString());
-	OnStateChanged.Broadcast(State, LastError);
+	return BroadcastStateChanged();
+}
+
+bool UMultiplayerSessionFlowSubsystem::BroadcastStateChanged()
+{
+	const uint64 Revision = StateRevision;
+	const EMultiplayerSessionFlowState PublishedState = State;
+	const FText PublishedError = LastError;
+	OnStateChanged.Broadcast(PublishedState, PublishedError);
+	return !bDeinitializing && StateRevision == Revision;
 }
 
 #undef LOCTEXT_NAMESPACE

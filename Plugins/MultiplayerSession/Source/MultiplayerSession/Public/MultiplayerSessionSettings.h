@@ -6,7 +6,6 @@
 
 class UWorld;
 class ULobbyInvitePanelWidget;
-class UMultiplayerInviteConfirmationWidget;
 
 UCLASS(Config = Game, DefaultConfig, meta = (DisplayName = "Multiplayer Session"))
 class MULTIPLAYERSESSION_API UMultiplayerSessionSettings : public UDeveloperSettings
@@ -28,6 +27,4 @@ public:
 	UPROPERTY(Config, EditAnywhere, Category = "UI")
 	TSoftClassPtr<ULobbyInvitePanelWidget> LobbyPanelClass;
 
-	UPROPERTY(Config, EditAnywhere, Category = "UI")
-	TSoftClassPtr<UMultiplayerInviteConfirmationWidget> InviteConfirmationClass;
 };

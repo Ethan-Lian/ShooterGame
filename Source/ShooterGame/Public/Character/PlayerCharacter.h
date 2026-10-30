@@ -20,6 +20,7 @@ class UShooterInventoryComponent;
 class UShooterMovementStateComponent;
 class UShooterWeaponEquipmentComponent;
 class UShooterPawnExtensionComponent;
+class UShooterFirstPersonPresentationComponent;
 class USpringArmComponent;
 class USkeletalMeshComponent;
 class UAnimSequence;
@@ -36,6 +37,7 @@ class SHOOTERGAME_API APlayerCharacter : public ACharacter, public IAbilitySyste
 	GENERATED_BODY()
 
 	friend class UShooterPawnExtensionComponent;
+	friend class UShooterFirstPersonPresentationComponent;
 
 public:
 	APlayerCharacter();
@@ -46,13 +48,10 @@ public:
 	virtual void OnStartCrouch(float HalfHeightAdjust, float ScaledHalfHeightAdjust) override;
 	virtual void OnEndCrouch(float HalfHeightAdjust, float ScaledHalfHeightAdjust) override;
 
-	// Local view feedback. Damage traces continue to use the world weapon.
-	void PlayFirstPersonFire();
-	void PlayFirstPersonReload(float ElapsedSeconds);
-	void StopFirstPersonReload();
+	// Refreshes local view visibility after equipment or ownership changes.
 	void RefreshFirstPersonPresentation();
-	float GetReloadDuration() const;
 	USkeletalMeshComponent* GetFirstPersonWeapon() const { return FirstPersonWeapon; }
+	UShooterFirstPersonPresentationComponent* GetFirstPersonPresentationComponent() const { return FirstPersonPresentationComponent; }
 
 	// Applies camera-relative movement input coming from the owning controller.
 	UFUNCTION(BlueprintCallable, Category = "Player|Movement")
@@ -186,6 +185,9 @@ private:
 	UPROPERTY(VisibleAnywhere, Category = "Player|FirstPerson")
 	TObjectPtr<UStaticMeshComponent> FirstPersonMagazine;
 
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Player|FirstPerson", meta = (AllowPrivateAccess = "true"))
+	TObjectPtr<UShooterFirstPersonPresentationComponent> FirstPersonPresentationComponent;
+
 	UPROPERTY(EditDefaultsOnly, Category = "Player|FirstPerson")
 	TObjectPtr<UAnimMontage> FirstPersonFireMontage;
 
@@ -209,13 +211,6 @@ private:
 
 	UPROPERTY(EditDefaultsOnly, Category = "Player|FirstPerson")
 	FTransform FirstPersonWeaponTransform;
-
-	FVector ViewMeshLocation = FVector::ZeroVector;
-	FVector2D LookSway = FVector2D::ZeroVector;
-	float WeaponRecoil = 0.f;
-	// Pending upward camera impulse, consumed without returning the player's aim.
-	float CameraRecoil = 0.f;
-	float AimBlend = 0.f;
 
 	UPROPERTY(EditDefaultsOnly, Category = "Player|FirstPerson|Recoil", meta = (ClampMin = "0.0"))
 	float WeaponRecoilPerShot = 2.8f;

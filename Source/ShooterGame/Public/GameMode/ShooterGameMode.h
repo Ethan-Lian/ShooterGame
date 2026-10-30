@@ -68,8 +68,6 @@ protected:
 	float MatchDuration = 180.f;
 
 private:
-	static constexpr int32 MaxRoundPlayers = 4;
-
 	// Frame-local borrows of participants and map-authored PlayerStarts.
 	void CollectRoundSpawnData(
 		TArray<APlayerController*>& OutPlayers,

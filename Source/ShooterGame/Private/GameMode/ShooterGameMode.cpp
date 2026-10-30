@@ -231,7 +231,8 @@ bool AShooterGameMode::ReadyToStartMatch_Implementation()
 {
 	if (GetMatchState() != MatchState::WaitingToStart
 		|| NumPlayers <= 0
-		|| NumPlayers > MaxRoundPlayers
+		|| !GameSession
+		|| NumPlayers > GameSession->MaxPlayers
 		|| NumTravellingPlayers != 0)
 	{
 		return false;
@@ -529,7 +530,7 @@ void AShooterGameMode::AssignRoundSpawnPoints()
 	CollectRoundSpawnData(Players, StartPoints);
 
 	// ReadyToStartMatch guarantees these conditions before StartMatch.
-	check(Players.Num() > 0 && Players.Num() <= MaxRoundPlayers);
+	check(GameSession && Players.Num() > 0 && Players.Num() <= GameSession->MaxPlayers);
 	check(StartPoints.Num() >= Players.Num());
 
 	// Fisher-Yates shuffle: each ordering has the same probability.

@@ -8,7 +8,7 @@ UE 5.8，基于 GAS 的 Listen Server 射击项目。Steam 好友组房，进入
 
 | 模块 | 职责 |
 | --- | --- |
-| `ShooterGame` | 角色、GAS 战斗、武器、比赛规则和 HUD |
+| `ShooterGame` | 角色、GAS 战斗、武器、比赛规则和 HUD；`FirstPersonPresentation` 负责本地视图表现 |
 | `MultiplayerSession` 插件 | 在线房间、好友邀请、地图旅行和房间 UI |
 
 插件不处理伤害和比赛规则；Gameplay 不接 OSS 回调。

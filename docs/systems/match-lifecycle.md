@@ -8,7 +8,7 @@ GameMode 决定规则，GameState 复制阶段和截止时间，沿用 UE MatchS
 WaitingToStart → InProgress → WaitingPostMatch → LeavingMap
 ```
 
-- `ReadyToStartMatch` 要求处于 WaitingToStart、1–4 人、`NumTravellingPlayers == 0`，实际参赛 Controller 数与 NumPlayers 一致，正式 PlayerStart 不少于人数。
+- `ReadyToStartMatch` 要求处于 WaitingToStart、人数在 1–GameSession.MaxPlayers 内、`NumTravellingPlayers == 0`，实际参赛 Controller 数与 NumPlayers 一致，正式 PlayerStart 不少于人数；容量契约见 [联机流程](multiplayer-session.md)。
 - `HandleMatchHasStarted` 先分配出生点，再调用父类出生流程；随后设置截止时间，清零积分、据点余数和结果，启动计分。
 - 默认一局 180 秒，截止时间为服务器当前时间加 MatchDuration。到期后 `ReadyToEndMatch` 触发 [结算](match-results.md)。
 - 剩余时间为 `Max(0, MatchEndServerTime - GetServerWorldTimeSeconds())`，客户端只显示，不决定结束。
@@ -41,6 +41,7 @@ WaitingToStart → InProgress → WaitingPostMatch → LeavingMap
 
 ## 踩坑/变更
 
+- 删除固定 MaxRoundPlayers，开局检查和出生分配统一使用当前 GameSession.MaxPlayers；房间选择较小容量时，服务器准入与比赛使用相同限制。
 - 已登记的重生请求不要求旧 Pawn 仍然存在；旧身体提前销毁仍按时重生，Controller 已接管其他 Pawn 时跳过。
 - 对局音乐只在本地播放，不通过 GameMode 或 RPC 广播；无缝重开沿用 Controller，但音频跟随重建的 HUD 清理。
 - GameLevel 的四个 PlayerStart 朝向各自跳板与中央战区之间，统一清除 Roll，改善出生与重生后的视野构图；位置和出生分配规则不变。

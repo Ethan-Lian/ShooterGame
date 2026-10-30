@@ -5,7 +5,6 @@
 #include "Engine/World.h"
 #include "Interfaces/OnlineExternalUIInterface.h"
 #include "Misc/App.h"
-#include "MultiplayerSessionFlowSubsystem.h"
 #include "Online.h"
 #include "Online/OnlineSessionNames.h"
 #include "OnlineSubsystem.h"
@@ -258,6 +257,13 @@ bool UMultiplayerSessionsSubsystem::HasSession() const
 	return OnlineSessionInterface.IsValid() && OnlineSessionInterface->GetNamedSession(NAME_GameSession) != nullptr;
 }
 
+int32 UMultiplayerSessionsSubsystem::GetSessionCapacity() const
+{
+	const FNamedOnlineSession* Session = OnlineSessionInterface.IsValid()
+		? OnlineSessionInterface->GetNamedSession(NAME_GameSession) : nullptr;
+	return Session ? Session->SessionSettings.NumPublicConnections : 0;
+}
+
 bool UMultiplayerSessionsSubsystem::RefreshOnlineSessionInterface()
 {
 	if (bDeinitializing)
@@ -316,8 +322,7 @@ void UMultiplayerSessionsSubsystem::OnSessionUserInviteAccepted(bool bWasSuccess
 
 bool UMultiplayerSessionsSubsystem::ShowSteamInviteUI()
 {
-	const UMultiplayerSessionFlowSubsystem* Flow = GetGameInstance()->GetSubsystem<UMultiplayerSessionFlowSubsystem>();
-	if (!Flow || !Flow->CanInviteFriends() || !RefreshOnlineSessionInterface())
+	if (IsBusy() || !RefreshOnlineSessionInterface())
 	{
 		return false;
 	}

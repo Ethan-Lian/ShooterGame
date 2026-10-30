@@ -1,48 +1,63 @@
 #include "LobbyInvitePanelWidget.h"
 
+#include "Blueprint/WidgetTree.h"
 #include "Components/Button.h"
+#include "Components/HorizontalBoxSlot.h"
+#include "Components/Image.h"
 #include "Components/PanelWidget.h"
+#include "Components/SizeBox.h"
 #include "Components/TextBlock.h"
+#include "Components/VerticalBox.h"
+#include "Components/VerticalBoxSlot.h"
 #include "Engine/GameInstance.h"
-#include "LobbyFriendRowWidget.h"
+#include "Engine/World.h"
+#include "GameFramework/GameStateBase.h"
+#include "GameFramework/PlayerController.h"
+#include "GameFramework/PlayerState.h"
+#include "Styling/CoreStyle.h"
 
 #define LOCTEXT_NAMESPACE "LobbyInvitePanel"
 
 void ULobbyInvitePanelWidget::NativeConstruct()
 {
 	Super::NativeConstruct();
-	Invites = GetGameInstance()->GetSubsystem<ULobbyInviteSubsystem>();
 	Flow = GetGameInstance()->GetSubsystem<UMultiplayerSessionFlowSubsystem>();
 	SetIsFocusable(true);
 	SetDesiredFocusWidget(GetWorld()->GetNetMode() == NM_ListenServer ? StartButton.Get() : LeaveButton.Get());
-	RefreshButton->OnClicked.AddUniqueDynamic(this, &ThisClass::RefreshFriends);
+	InviteButton->OnClicked.AddUniqueDynamic(this, &ThisClass::HandleInviteClicked);
 	StartButton->OnClicked.AddUniqueDynamic(this, &ThisClass::HandleStartClicked);
 	LeaveButton->OnClicked.AddUniqueDynamic(this, &ThisClass::HandleLeaveClicked);
-	Invites->OnSteamFriendsListUpdated.AddUniqueDynamic(this, &ThisClass::HandleFriendsListUpdated);
-	Invites->OnLobbyInviteStatusChanged.AddUniqueDynamic(this, &ThisClass::HandleInviteStatusChanged);
 	Flow->OnStateChanged.AddUniqueDynamic(this, &ThisClass::HandleFlowStateChanged);
-	HandleFriendsListUpdated(Invites->GetCachedSteamFriends());
+	RefreshMembers();
 	HandleFlowStateChanged(Flow->GetState(), Flow->GetLastError());
-	if (Flow->CanInviteFriends())
-	{
-		RefreshFriends();
-	}
+	// GameState exposes no member-list changed delegate. Poll this small lobby snapshot,
+	// rebuilding rows only when membership, replicated names, or local ownership change.
+	GetWorld()->GetTimerManager().SetTimer(MemberRefreshTimer, this, &ThisClass::RefreshMembers, 0.5f, true);
 }
 
 void ULobbyInvitePanelWidget::NativeDestruct()
 {
-	RefreshButton->OnClicked.RemoveDynamic(this, &ThisClass::RefreshFriends);
+	if (UWorld* World = GetWorld())
+	{
+		World->GetTimerManager().ClearTimer(MemberRefreshTimer);
+	}
+	InviteButton->OnClicked.RemoveDynamic(this, &ThisClass::HandleInviteClicked);
 	StartButton->OnClicked.RemoveDynamic(this, &ThisClass::HandleStartClicked);
 	LeaveButton->OnClicked.RemoveDynamic(this, &ThisClass::HandleLeaveClicked);
-	Invites->OnSteamFriendsListUpdated.RemoveDynamic(this, &ThisClass::HandleFriendsListUpdated);
-	Invites->OnLobbyInviteStatusChanged.RemoveDynamic(this, &ThisClass::HandleInviteStatusChanged);
 	Flow->OnStateChanged.RemoveDynamic(this, &ThisClass::HandleFlowStateChanged);
+	CachedMembers.Reset();
+	CachedMemberNames.Reset();
+	CachedLocalPlayer.Reset();
+	CachedCapacity = -1;
 	Super::NativeDestruct();
 }
 
-void ULobbyInvitePanelWidget::RefreshFriends()
+void ULobbyInvitePanelWidget::HandleInviteClicked()
 {
-	Invites->RefreshSteamFriendsList();
+	if (!Flow->InviteFriends())
+	{
+		StatusText->SetText(LOCTEXT("InviteUnavailable", "无法打开 Steam 邀请面板，请确认 Steam 与游戏内覆盖已启用。"));
+	}
 }
 
 void ULobbyInvitePanelWidget::HandleStartClicked()
@@ -55,39 +70,99 @@ void ULobbyInvitePanelWidget::HandleLeaveClicked()
 	Flow->LeaveSession();
 }
 
-void ULobbyInvitePanelWidget::HandleFriendsListUpdated(const TArray<FSteamFriendInviteEntry>& Friends)
+void ULobbyInvitePanelWidget::RefreshMembers()
 {
-	FriendList->ClearChildren();
-	int32 OnlineCount = 0;
-	for (const FSteamFriendInviteEntry& Friend : Friends)
+	TArray<TWeakObjectPtr<APlayerState>> Members;
+	TArray<FString> MemberNames;
+	if (const AGameStateBase* GameState = GetWorld()->GetGameState())
 	{
-		OnlineCount += Friend.bIsOnline ? 1 : 0;
-		ULobbyFriendRowWidget* Row = CreateWidget<ULobbyFriendRowWidget>(this, FriendRowWidgetClass);
-		if (Row)
+		for (APlayerState* Player : GameState->PlayerArray)
 		{
-			Row->SetupFriendRow(Friend);
-			FriendList->AddChild(Row);
+			if (IsValid(Player) && !Player->IsInactive())
+			{
+				Members.Add(Player);
+				MemberNames.Add(Player->GetPlayerName());
+			}
 		}
 	}
-	FriendCountText->SetText(FText::Format(LOCTEXT("OnlineCount", "{0} 位好友在线"), OnlineCount));
+	const APlayerController* Controller = GetOwningPlayer();
+	APlayerState* LocalPlayer = Controller ? Controller->GetPlayerState<APlayerState>() : nullptr;
+	const int32 Capacity = Flow->GetSessionCapacity();
+	if (Members == CachedMembers && MemberNames == CachedMemberNames
+		&& LocalPlayer == CachedLocalPlayer.Get() && Capacity == CachedCapacity)
+	{
+		return;
+	}
+	CachedMembers = MoveTemp(Members);
+	CachedMemberNames = MoveTemp(MemberNames);
+	CachedLocalPlayer = LocalPlayer;
+	CachedCapacity = Capacity;
+	MemberList->ClearChildren();
+	const int32 SeatCount = FMath::Max(CachedMembers.Num(), Capacity);
+	for (int32 Index = 0; Index < SeatCount; ++Index)
+	{
+		AddMemberSeat(Index < CachedMembers.Num() ? CachedMembers[Index].Get() : nullptr);
+	}
 	UpdateActions();
 }
 
-void ULobbyInvitePanelWidget::HandleInviteStatusChanged(FText Message)
+void ULobbyInvitePanelWidget::AddMemberSeat(const APlayerState* Player)
 {
-	StatusText->SetText(Flow->GetLastError().IsEmpty() ? Message : Flow->GetLastError());
-	UpdateActions();
+	USizeBox* SeatSize = WidgetTree->ConstructWidget<USizeBox>();
+	SeatSize->SetWidthOverride(220.f);
+	SeatSize->SetHeightOverride(148.f);
+	UVerticalBox* Content = WidgetTree->ConstructWidget<UVerticalBox>();
+	SeatSize->SetContent(Content);
+	USizeBox* PortraitSize = WidgetTree->ConstructWidget<USizeBox>();
+	PortraitSize->SetWidthOverride(100.f);
+	PortraitSize->SetHeightOverride(100.f);
+	UImage* Portrait = WidgetTree->ConstructWidget<UImage>();
+	Portrait->SetBrushFromTexture(Player ? MemberPortrait.Get() : EmptyPortrait.Get());
+	PortraitSize->SetContent(Portrait);
+	UVerticalBoxSlot* PortraitSlot = Content->AddChildToVerticalBox(PortraitSize);
+	PortraitSlot->SetHorizontalAlignment(HAlign_Center);
+	PortraitSlot->SetPadding(FMargin(0.f, 0.f, 0.f, 4.f));
+	const FString Name = Player ? Player->GetPlayerName() : FString();
+	UTextBlock* NameText = WidgetTree->ConstructWidget<UTextBlock>();
+	NameText->SetText(!Player ? LOCTEXT("EmptySeat", "等待加入")
+		: Name.IsEmpty() ? LOCTEXT("ConnectingMember", "正在连接…") : FText::FromString(Name));
+	NameText->SetFont(FCoreStyle::GetDefaultFontStyle(TEXT("Regular"), 18));
+	NameText->SetColorAndOpacity(FSlateColor(Player
+		? FLinearColor(0.94f, 0.98f, 1.f) : FLinearColor(0.45f, 0.56f, 0.62f)));
+	NameText->SetJustification(ETextJustify::Center);
+	NameText->SetTextOverflowPolicy(ETextOverflowPolicy::Ellipsis);
+	Content->AddChildToVerticalBox(NameText);
+	if (Player)
+	{
+		const bool bIsLocalPlayer = Player == CachedLocalPlayer.Get();
+		const bool bLocalHost = bIsLocalPlayer && GetWorld()->GetNetMode() == NM_ListenServer;
+		UTextBlock* StateText = WidgetTree->ConstructWidget<UTextBlock>();
+		StateText->SetText(bLocalHost ? LOCTEXT("LocalHost", "房主 · 你")
+			: bIsLocalPlayer ? LOCTEXT("LocalMember", "你") : LOCTEXT("MemberJoined", "已加入"));
+		StateText->SetFont(FCoreStyle::GetDefaultFontStyle(TEXT("Regular"), 15));
+		StateText->SetColorAndOpacity(FSlateColor(bIsLocalPlayer
+			? FLinearColor(0.12f, 0.88f, 0.82f) : FLinearColor(0.45f, 0.56f, 0.62f)));
+		StateText->SetJustification(ETextJustify::Center);
+		Content->AddChildToVerticalBox(StateText);
+	}
+	if (UHorizontalBoxSlot* MemberSlot = Cast<UHorizontalBoxSlot>(MemberList->AddChild(SeatSize)))
+	{
+		MemberSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
+		MemberSlot->SetHorizontalAlignment(HAlign_Center);
+		MemberSlot->SetVerticalAlignment(VAlign_Center);
+	}
 }
 
 void ULobbyInvitePanelWidget::HandleFlowStateChanged(EMultiplayerSessionFlowState State, FText Error)
 {
 	const bool bHost = GetWorld()->GetNetMode() == NM_ListenServer;
 	RoomStatusText->SetText(State == EMultiplayerSessionFlowState::StartingGame
-		? LOCTEXT("StartingGame", "正在关闭房间加入并准备开始…")
-		: Flow->IsBusy() ? LOCTEXT("Connecting", "正在处理，请稍候…")
-		: bHost ? LOCTEXT("HostReady", "房间已就绪 · 邀请好友后即可开始")
-		: LOCTEXT("WaitForHost", "已加入房间 · 等待房主开始游戏"));
-	StatusText->SetText(!Error.IsEmpty() ? Error : bHost ? Invites->GetLobbyInviteStatus() : FText::GetEmpty());
+		? LOCTEXT("StartingGame", "正在准备开始游戏…")
+		: State == EMultiplayerSessionFlowState::Leaving ? LOCTEXT("Leaving", "正在离开房间…")
+		: Flow->IsBusy() ? LOCTEXT("Connecting", "正在连接，请稍候…")
+		: bHost ? FText::GetEmpty()
+		: LOCTEXT("WaitForHost", "已加入房间 · 等待房主开始"));
+	StatusText->SetText(Error);
 	UpdateActions();
 }
 
@@ -95,18 +170,11 @@ void ULobbyInvitePanelWidget::UpdateActions()
 {
 	const bool bHost = GetWorld()->GetNetMode() == NM_ListenServer;
 	const bool bCanInvite = Flow->CanInviteFriends();
-	RefreshButton->SetVisibility(bHost ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
-	RefreshButton->SetIsEnabled(bCanInvite && !Invites->IsRefreshingFriends());
-	FriendList->SetIsEnabled(bCanInvite);
+	InviteActions->SetVisibility(bHost ? ESlateVisibility::SelfHitTestInvisible : ESlateVisibility::Collapsed);
+	InviteButton->SetIsEnabled(bCanInvite);
 	StartButton->SetVisibility(bHost ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
-	StartButton->SetIsEnabled(Flow->GetState() == EMultiplayerSessionFlowState::Lobby && bCanInvite);
+	StartButton->SetIsEnabled(Flow->CanStartHostedGame());
 	LeaveButton->SetIsEnabled(!Flow->IsBusy());
-	const bool bEmpty = !bHost || FriendList->GetChildrenCount() == 0;
-	EmptyText->SetVisibility(bEmpty ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
-	EmptyText->SetText(bHost ? LOCTEXT("NoFriends", "暂时没有可显示的好友\n登录 Steam 后刷新好友列表")
-		: LOCTEXT("ClientHint", "由房主发送邀请\n你可以留在这里等待游戏开始"));
-	FriendCountText->SetVisibility(bHost ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
-	FriendList->SetVisibility(bHost ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
 }
 
 #undef LOCTEXT_NAMESPACE

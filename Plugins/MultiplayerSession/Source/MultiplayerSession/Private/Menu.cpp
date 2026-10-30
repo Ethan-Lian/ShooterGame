@@ -68,6 +68,10 @@ bool UMenu::Initialize()
 	{
 		RetryButton->OnClicked.AddUniqueDynamic(this, &ThisClass::RetryButtonClicked);
 	}
+	if (QuitButton)
+	{
+		QuitButton->OnClicked.AddUniqueDynamic(this, &ThisClass::QuitButtonClicked);
+	}
 
 	return true;
 }
@@ -94,9 +98,29 @@ void UMenu::HandleFlowStateChanged(EMultiplayerSessionFlowState State, FText Err
 	}
 	if (StatusText)
 	{
-		StatusText->SetText(!Error.IsEmpty() ? Error : State == EMultiplayerSessionFlowState::Idle
-			? LOCTEXT("Ready", "创建房间后，通过 Steam 邀请好友加入。")
-			: LOCTEXT("Busy", "正在处理联机请求，请稍候…"));
+		FText Message;
+		switch (State)
+		{
+		case EMultiplayerSessionFlowState::Idle:
+			Message = FText::GetEmpty();
+			break;
+		case EMultiplayerSessionFlowState::CreatingSession:
+			Message = LOCTEXT("Creating", "正在创建房间…");
+			break;
+		case EMultiplayerSessionFlowState::JoiningSession:
+			Message = LOCTEXT("Joining", "正在连接好友的房间…");
+			break;
+		case EMultiplayerSessionFlowState::Traveling:
+			Message = LOCTEXT("Traveling", "正在加载，请稍候…");
+			break;
+		case EMultiplayerSessionFlowState::Leaving:
+			Message = LOCTEXT("Leaving", "正在离开房间…");
+			break;
+		default:
+			Message = LOCTEXT("Busy", "正在处理房间操作…");
+			break;
+		}
+		StatusText->SetText(Error.IsEmpty() ? Message : Error);
 	}
 	if (RetryButton)
 	{
@@ -108,6 +132,14 @@ void UMenu::HandleFlowStateChanged(EMultiplayerSessionFlowState State, FText Err
 void UMenu::RetryButtonClicked()
 {
 	SessionFlow->LeaveSession();
+}
+
+void UMenu::QuitButtonClicked()
+{
+	if (SessionFlow)
+	{
+		SessionFlow->QuitToDesktop();
+	}
 }
 
 UMultiplayerSessionUIManagerSubsystem* UMenu::GetUIManagerSubsystem() const

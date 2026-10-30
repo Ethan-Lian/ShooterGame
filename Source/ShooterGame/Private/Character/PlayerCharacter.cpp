@@ -10,7 +10,7 @@
 #include "Components/SkeletalMeshComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Animation/AnimMontage.h"
-#include "Animation/AnimSequence.h"
+#include "Components/ShooterFirstPersonPresentationComponent.h"
 #include "Components/ShooterCombatComponent.h"
 #include "Components/ShooterWeaponEquipmentComponent.h"
 #include "Components/ShooterHealthComponent.h"
@@ -22,7 +22,6 @@
 #include "GameFramework/Controller.h"
 #include "GameFramework/PlayerController.h"
 #include "GameFramework/SpringArmComponent.h"
-#include "HUD/ShooterHUD.h"
 #include "PlayerState/ShooterPlayerState.h"
 #include "ShooterGame.h"
 #include "Settings/ShooterLocalSettings.h"
@@ -80,6 +79,7 @@ APlayerCharacter::APlayerCharacter()
 	FirstPersonMagazine->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	FirstPersonMagazine->SetCastShadow(false);
 	FirstPersonMagazine->SetFirstPersonPrimitiveType(EFirstPersonPrimitiveType::FirstPerson);
+	FirstPersonPresentationComponent = CreateDefaultSubobject<UShooterFirstPersonPresentationComponent>(TEXT("FirstPersonPresentationComponent"));
 
 	HealthComponent = CreateDefaultSubobject<UShooterHealthComponent>(TEXT("HealthComponent"));
 	CombatComponent = CreateDefaultSubobject<UShooterCombatComponent>(TEXT("CombatComponent"));
@@ -135,7 +135,10 @@ void APlayerCharacter::Look(const FVector2D& InputValue)
 
 	AddControllerYawInput(YawInput);
 	AddControllerPitchInput(PitchInput);
-	LookSway = InputValue;
+	if (FirstPersonPresentationComponent != nullptr)
+	{
+		FirstPersonPresentationComponent->SetLookInput(InputValue);
+	}
 }
 
 UAbilitySystemComponent* APlayerCharacter::GetAbilitySystemComponent() const
@@ -253,37 +256,12 @@ void APlayerCharacter::BeginPlay()
 {
 	Super::BeginPlay();
 
-	// Override the serialized third-person spring-arm setup on the existing BP.
-	FollowCamera->AttachToComponent(GetRootComponent(), FAttachmentTransformRules::KeepRelativeTransform);
-	FollowCamera->SetRelativeLocation(FVector(0.f, 0.f, BaseEyeHeight));
-	FollowCamera->SetRelativeRotation(FRotator::ZeroRotator);
-	FollowCamera->bUsePawnControlRotation = true;
-	FollowCamera->SetFieldOfView(100.f);
-	FollowCamera->SetEnableFirstPersonFieldOfView(true);
-	FollowCamera->SetFirstPersonFieldOfView(100.f);
-	FollowCamera->SetEnableFirstPersonScale(true);
-	FollowCamera->SetFirstPersonScale(0.25f);
-	// Close view models must remain sharp regardless of the level's cinematic DOF.
-	FollowCamera->PostProcessSettings.bOverride_DepthOfFieldEnabled = true;
-	FollowCamera->PostProcessSettings.DepthOfFieldEnabled = false;
-	CameraBoom->SetComponentTickEnabled(false);
 	bUseControllerRotationYaw = true;
 	GetCharacterMovement()->bOrientRotationToMovement = false;
-	GetMesh()->SetFirstPersonPrimitiveType(EFirstPersonPrimitiveType::WorldSpaceRepresentation);
-	GetMesh()->VisibilityBasedAnimTickOption = EVisibilityBasedAnimTickOption::AlwaysTickPoseAndRefreshBones;
-	// The configured view mesh contains only our character's arms, rebound to the
-	// template skeleton. Replacing it with the world body loses that binding.
-	for (int32 Index = 0; Index < GetMesh()->GetNumMaterials(); ++Index)
+	if (FirstPersonPresentationComponent != nullptr)
 	{
-		FirstPersonArms->SetMaterial(Index, GetMesh()->GetMaterial(Index));
+		FirstPersonPresentationComponent->InitializePresentation();
 	}
-	ViewMeshLocation = FirstPersonMeshOffset;
-	FirstPersonArms->SetRelativeLocation(ViewMeshLocation);
-	FirstPersonArms->SetRelativeRotation(FRotator(0.f, -90.f, 0.f));
-	FirstPersonWeapon->AttachToComponent(FirstPersonArms, FAttachmentTransformRules::SnapToTargetNotIncludingScale, TEXT("ik_hand_gun"));
-	FirstPersonWeapon->SetRelativeTransform(FirstPersonWeaponTransform);
-	FirstPersonMagazine->AttachToComponent(FirstPersonWeapon, FAttachmentTransformRules::SnapToTargetNotIncludingScale, TEXT("Magazine"));
-	RefreshFirstPersonPresentation();
 
 	if (HealthComponent != nullptr)
 	{
@@ -370,7 +348,10 @@ void APlayerCharacter::ApplyDeathPresentation()
 	DeathCameraStartLocation = FollowCamera->GetComponentLocation();
 	DeathCameraStartRotation = FollowCamera->GetComponentRotation();
 	DeathCameraStartFOV = FollowCamera->FieldOfView;
-	StopFirstPersonReload();
+	if (FirstPersonPresentationComponent != nullptr)
+	{
+		FirstPersonPresentationComponent->StopReloadPresentation();
+	}
 	RefreshFirstPersonPresentation();
 
 	if (CombatComponent != nullptr)
@@ -584,14 +565,9 @@ void APlayerCharacter::CalcDeathCamera(FMinimalViewInfo& OutResult) const
 
 void APlayerCharacter::RefreshFirstPersonPresentation()
 {
-	const bool bShowView = IsLocallyControlled() && !bDeathHandled && IsEquipped();
-	FirstPersonArms->SetVisibility(bShowView);
-	FirstPersonWeapon->SetVisibility(bShowView, true);
-	FirstPersonArms->SetComponentTickEnabled(bShowView);
-	FirstPersonWeapon->SetComponentTickEnabled(bShowView);
-	if (AShooterWeaponEquipmentActor* Weapon = GetEquippedWeapon())
+	if (FirstPersonPresentationComponent != nullptr)
 	{
-		Weapon->GetWeaponMesh()->SetOwnerNoSee(true);
+		FirstPersonPresentationComponent->RefreshPresentation();
 	}
 }
 
@@ -607,86 +583,4 @@ void APlayerCharacter::Tick(float DeltaSeconds)
 	// Update on the server too: its aim traces use this same camera position.
 	CrouchCameraOffset = FMath::FInterpTo(CrouchCameraOffset, 0.f, DeltaSeconds, CrouchCameraInterpSpeed);
 	FollowCamera->SetRelativeLocation(FVector(0.f, 0.f, BaseEyeHeight + CrouchCameraOffset));
-	if (!IsLocallyControlled() || bDeathHandled)
-	{
-		return;
-	}
-
-	AimBlend = FMath::FInterpTo(AimBlend, IsAiming() ? 1.f : 0.f, DeltaSeconds, 12.f);
-	FollowCamera->SetFieldOfView(FMath::Lerp(100.f, 70.f, AimBlend));
-	FollowCamera->SetFirstPersonFieldOfView(FMath::Lerp(100.f, 70.f, AimBlend));
-	ViewMeshLocation = FMath::VInterpTo(ViewMeshLocation, FMath::Lerp(FirstPersonMeshOffset, FirstPersonAimOffset, AimBlend), DeltaSeconds, 12.f);
-	WeaponRecoil = FMath::FInterpTo(WeaponRecoil, 0.f, DeltaSeconds, 12.f);
-	LookSway = FMath::Vector2DInterpTo(LookSway, FVector2D::ZeroVector, DeltaSeconds, 10.f);
-	FirstPersonArms->SetRelativeLocation(ViewMeshLocation + FVector(-WeaponRecoil * 2.f, -LookSway.X * 0.15f, LookSway.Y * 0.15f));
-	FirstPersonArms->SetRelativeRotation(FRotator(WeaponRecoil, -90.f - LookSway.X * 0.15f, -LookSway.Y * 0.15f));
-	if (APlayerController* PlayerController = Cast<APlayerController>(Controller))
-	{
-		const float RecoilStep = FMath::FInterpTo(0.f, CameraRecoil, DeltaSeconds, 25.f);
-		CameraRecoil -= RecoilStep;
-		FRotator Rotation = PlayerController->GetControlRotation();
-		const APlayerCameraManager* CameraManager = PlayerController->PlayerCameraManager;
-		Rotation.Pitch = FMath::ClampAngle(Rotation.Pitch + RecoilStep,
-			CameraManager != nullptr ? CameraManager->ViewPitchMin : -89.f,
-			CameraManager != nullptr ? CameraManager->ViewPitchMax : 89.f);
-		PlayerController->SetControlRotation(Rotation);
-	}
-}
-
-void APlayerCharacter::PlayFirstPersonFire()
-{
-	if (!IsLocallyControlled() || bDeathHandled)
-	{
-		return;
-	}
-	if (APlayerController* PlayerController = Cast<APlayerController>(Controller))
-	{
-		if (AShooterHUD* HUD = PlayerController->GetHUD<AShooterHUD>())
-		{
-			HUD->NotifyWeaponFired();
-		}
-	}
-	WeaponRecoil = FMath::Min(WeaponRecoil + (IsAiming() ? AimedWeaponRecoilPerShot : WeaponRecoilPerShot), 8.f);
-	CameraRecoil = FMath::Min(CameraRecoil + (IsAiming() ? AimedCameraRecoilPerShot : CameraRecoilPerShot), 8.f);
-	UAnimMontage* FireMontage = IsAiming() ? FirstPersonAimedFireMontage : FirstPersonFireMontage;
-	if (UAnimInstance* Anim = FirstPersonArms->GetAnimInstance(); Anim != nullptr && FireMontage != nullptr)
-	{
-		Anim->Montage_Play(FireMontage);
-	}
-	if (FirstPersonWeaponFire != nullptr)
-	{
-		FirstPersonWeapon->PlayAnimation(FirstPersonWeaponFire, false);
-	}
-}
-
-float APlayerCharacter::GetReloadDuration() const
-{
-	return FirstPersonReloadMontage != nullptr ? FirstPersonReloadMontage->GetPlayLength() : 0.f;
-}
-
-void APlayerCharacter::PlayFirstPersonReload(float ElapsedSeconds)
-{
-	if (!IsLocallyControlled() || bDeathHandled)
-	{
-		return;
-	}
-	if (UAnimInstance* Anim = FirstPersonArms->GetAnimInstance(); Anim != nullptr && FirstPersonReloadMontage != nullptr)
-	{
-		Anim->Montage_Play(FirstPersonReloadMontage, 1.f, EMontagePlayReturnType::MontageLength, ElapsedSeconds);
-	}
-	if (FirstPersonWeaponReload != nullptr)
-	{
-		FirstPersonWeapon->PlayAnimation(FirstPersonWeaponReload, false);
-		FirstPersonWeapon->SetPosition(ElapsedSeconds);
-	}
-}
-
-void APlayerCharacter::StopFirstPersonReload()
-{
-	if (UAnimInstance* Anim = FirstPersonArms->GetAnimInstance(); Anim != nullptr && FirstPersonReloadMontage != nullptr)
-	{
-		Anim->Montage_Stop(0.15f, FirstPersonReloadMontage);
-	}
-	FirstPersonWeapon->Stop();
-	FirstPersonWeapon->SetPosition(0.f);
 }

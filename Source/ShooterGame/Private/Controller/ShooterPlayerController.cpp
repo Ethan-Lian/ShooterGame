@@ -8,7 +8,9 @@
 #include "Character/PlayerCharacter.h"
 #include "EnhancedInputSubsystems.h"
 #include "Components/ShooterCombatComponent.h"
+#include "Components/ShooterFirstPersonPresentationComponent.h"
 #include "Components/ShooterMovementStateComponent.h"
+#include "Components/ShooterPawnExtensionComponent.h"
 #include "GameFramework/Character.h"
 #include "GameMode/ShooterGameMode.h"
 #include "HUD/ShooterHUD.h"
@@ -128,6 +130,18 @@ void AShooterPlayerController::SetPawn(APawn* InPawn)
 	NotifyHUDObservedPawnChanged();
 }
 
+void AShooterPlayerController::ClientSetHUD_Implementation(TSubclassOf<AHUD> NewHUDClass)
+{
+	Super::ClientSetHUD_Implementation(NewHUDClass);
+
+	// SpawnActor can run HUD BeginPlay before MyHUD is assigned. A HUD created
+	// before the World starts will request its own sync after creating widgets.
+	if (AShooterHUD* ShooterHUD = GetHUD<AShooterHUD>(); ShooterHUD != nullptr && ShooterHUD->HasActorBegunPlay())
+	{
+		NotifyHUDReady(ShooterHUD);
+	}
+}
+
 bool AShooterPlayerController::InputKey(const FInputKeyEventArgs& Params)
 {
 	if (IsLocalController() && Params.Key == EKeys::Escape && Params.Event == IE_Pressed)
@@ -177,6 +191,7 @@ void AShooterPlayerController::ResetDeathView()
 
 void AShooterPlayerController::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
+	UnbindObservedPawnReadiness();
 	ResetDeathView();
 	Super::EndPlay(EndPlayReason);
 }
@@ -201,12 +216,69 @@ void AShooterPlayerController::NotifyHUDObservedPawnChanged()
 {
 	if (!IsLocalController())
 	{
+		UnbindObservedPawnReadiness();
+		return;
+	}
+
+	APawn* CurrentPawn = GetPawn();
+	APlayerCharacter* PlayerCharacter = Cast<APlayerCharacter>(CurrentPawn);
+	UShooterPawnExtensionComponent* Extension = PlayerCharacter != nullptr
+		? PlayerCharacter->GetPawnExtensionComponent() : nullptr;
+	if (ObservedPawnExtension.Get() != Extension)
+	{
+		UnbindObservedPawnReadiness();
+		ObservedPawnExtension = Extension;
+		if (Extension != nullptr)
+		{
+			PawnReadinessChangedDelegateHandle = Extension->OnGameplayReadyChanged.AddUObject(
+				this, &AShooterPlayerController::HandleObservedPawnReadinessChanged);
+		}
+	}
+
+	if (AShooterHUD* ShooterHUD = GetHUD<AShooterHUD>())
+	{
+		const bool bPawnReady = Extension != nullptr && Extension->GetWorld() == GetWorld()
+			&& Extension->GetOwner() == CurrentPawn && Extension->IsGameplayReady();
+		ShooterHUD->SetObservedPawn(bPawnReady ? CurrentPawn : nullptr);
+	}
+}
+
+void AShooterPlayerController::NotifyHUDReady(AShooterHUD* ReadyHUD)
+{
+	if (IsLocalController() && ReadyHUD != nullptr && ReadyHUD->GetWorld() == GetWorld()
+		&& GetHUD() == ReadyHUD)
+	{
+		NotifyHUDObservedPawnChanged();
+	}
+}
+
+void AShooterPlayerController::UnbindObservedPawnReadiness()
+{
+	if (UShooterPawnExtensionComponent* Extension = ObservedPawnExtension.Get())
+	{
+		if (PawnReadinessChangedDelegateHandle.IsValid())
+		{
+			Extension->OnGameplayReadyChanged.Remove(PawnReadinessChangedDelegateHandle);
+		}
+	}
+	PawnReadinessChangedDelegateHandle.Reset();
+	ObservedPawnExtension.Reset();
+}
+
+void AShooterPlayerController::HandleObservedPawnReadinessChanged(
+	UShooterPawnExtensionComponent* Extension, bool bGameplayReady)
+{
+	APlayerCharacter* CurrentPawn = Cast<APlayerCharacter>(GetPawn());
+	if (!IsLocalController() || Extension == nullptr || Extension != ObservedPawnExtension.Get()
+		|| CurrentPawn == nullptr || Extension->GetOwner() != CurrentPawn
+		|| CurrentPawn->GetController() != this || Extension->GetWorld() != GetWorld())
+	{
 		return;
 	}
 
 	if (AShooterHUD* ShooterHUD = GetHUD<AShooterHUD>())
 	{
-		ShooterHUD->SetObservedPawn(GetPawn());
+		ShooterHUD->SetObservedPawn(bGameplayReady && Extension->IsGameplayReady() ? CurrentPawn : nullptr);
 	}
 }
 
@@ -266,6 +338,13 @@ void AShooterPlayerController::ClearMatchInput()
 	if (UShooterCombatComponent* Combat = GetControlledCombatComponent())
 	{
 		Combat->HandleMatchEnded();
+	}
+	if (APlayerCharacter* PlayerCharacter = GetPlayerCharacter())
+	{
+		if (UShooterFirstPersonPresentationComponent* Presentation = PlayerCharacter->GetFirstPersonPresentationComponent())
+		{
+			Presentation->StopReloadPresentation();
+		}
 	}
 	if (UShooterMovementStateComponent* Movement = GetControlledMovementStateComponent())
 	{

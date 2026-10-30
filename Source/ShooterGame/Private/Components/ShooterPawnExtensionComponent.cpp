@@ -7,9 +7,8 @@
 #include "Components/ShooterCombatComponent.h"
 #include "Components/ShooterHealthComponent.h"
 #include "Components/ShooterMovementStateComponent.h"
+#include "Components/ShooterFirstPersonPresentationComponent.h"
 #include "Components/ShooterWeaponEquipmentComponent.h"
-#include "GameFramework/PlayerController.h"
-#include "HUD/ShooterHUD.h"
 #include "PlayerState/ShooterPlayerState.h"
 #include "ShooterGame.h"
 
@@ -147,6 +146,13 @@ void UShooterPawnExtensionComponent::TryInitializePawn()
 	SetInitState(EShooterPawnInitState::ComponentBindingsReady);
 
 	SetInitState(EShooterPawnInitState::GameplayReady);
+	if (!IsValid(Pawn) || Pawn->IsActorBeingDestroyed() || GetOwningPawn() != Pawn
+		|| !IsGameplayReady() || BoundPlayerState.Get() != ShooterPlayerState
+		|| BoundAbilitySystemComponent.Get() != AbilitySystemComponent
+		|| AbilitySystemComponent->GetAvatarActor() != Pawn)
+	{
+		return;
+	}
 
 	if (AbilitySystemComponent->HasMatchingGameplayTag(TAG_State_Dead))
 	{
@@ -162,16 +168,6 @@ void UShooterPawnExtensionComponent::TryInitializePawn()
 		EquipmentComponent->RefreshEquipmentForPawnReady();
 	}
 
-	if (Pawn->IsLocallyControlled())
-	{
-		if (APlayerController* PlayerController = Cast<APlayerController>(Pawn->GetController()))
-		{
-			if (AShooterHUD* ShooterHUD = PlayerController->GetHUD<AShooterHUD>())
-			{
-				ShooterHUD->SetObservedPawn(Pawn);
-			}
-		}
-	}
 }
 
 void UShooterPawnExtensionComponent::BindPawnComponents(UAbilitySystemComponent* InAbilitySystemComponent)
@@ -289,6 +285,11 @@ void UShooterPawnExtensionComponent::UninitializePawn()
 
 	if (Pawn != nullptr)
 	{
+		if (UShooterFirstPersonPresentationComponent* Presentation = Pawn->GetFirstPersonPresentationComponent())
+		{
+			Presentation->StopReloadPresentation();
+		}
+
 		if (UShooterCombatComponent* CombatComponent = Pawn->GetCombatComponent())
 		{
 			CombatComponent->UninitializeForPawn();
@@ -331,5 +332,11 @@ void UShooterPawnExtensionComponent::UninitializePawn()
 
 void UShooterPawnExtensionComponent::SetInitState(EShooterPawnInitState NewState)
 {
+	const bool bWasGameplayReady = IsGameplayReady();
 	InitState = NewState;
+	const bool bIsGameplayReady = IsGameplayReady();
+	if (bWasGameplayReady != bIsGameplayReady)
+	{
+		OnGameplayReadyChanged.Broadcast(this, bIsGameplayReady);
+	}
 }

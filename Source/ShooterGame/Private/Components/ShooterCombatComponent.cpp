@@ -8,8 +8,8 @@
 #include "Interfaces/ShooterCombatInterface.h"
 #include "Interfaces/ShooterEquipmentInterface.h"
 #include "Net/UnrealNetwork.h"
-#include "Character/PlayerCharacter.h"
 #include "Components/ShooterInventoryComponent.h"
+#include "Weapon/WeaponDataAsset.h"
 #include "GameFramework/GameStateBase.h"
 #include "GameState/ShooterGameState.h"
 #include "TimerManager.h"
@@ -26,7 +26,7 @@ void UShooterCombatComponent::GetLifetimeReplicatedProps(TArray<FLifetimePropert
 {
 	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
 	DOREPLIFETIME(UShooterCombatComponent, bIsAiming);
-	DOREPLIFETIME(UShooterCombatComponent, ReloadStartServerTime);
+	DOREPLIFETIME(UShooterCombatComponent, ReloadState);
 }
 
 bool UShooterCombatComponent::StartFireInput()
@@ -185,6 +185,12 @@ UShooterWeaponEquipmentComponent* UShooterCombatComponent::GetOwningWeaponEquipm
 	return EquipmentOwner != nullptr ? EquipmentOwner->GetShooterWeaponEquipmentComponent() : nullptr;
 }
 
+UShooterInventoryComponent* UShooterCombatComponent::GetOwningInventoryComponent() const
+{
+	const IShooterEquipmentInterface* EquipmentOwner = Cast<IShooterEquipmentInterface>(GetOwner());
+	return EquipmentOwner != nullptr ? EquipmentOwner->GetShooterInventoryComponent() : nullptr;
+}
+
 void UShooterCombatComponent::HandleFireInputPressed()
 {
 	if (IsWeaponInteractionBlocked() || IsReloading())
@@ -296,78 +302,105 @@ void UShooterCombatComponent::ServerReload_Implementation()
 
 void UShooterCombatComponent::BeginReload()
 {
-	APlayerCharacter* Pawn = Cast<APlayerCharacter>(GetOwner());
-	UShooterInventoryComponent* Inventory = Pawn != nullptr ? Pawn->GetInventoryComponent() : nullptr;
+	UShooterInventoryComponent* Inventory = GetOwningInventoryComponent();
 	UShooterWeaponEquipmentComponent* Equipment = GetOwningWeaponEquipmentComponent();
+	const int32 ItemId = Equipment != nullptr ? Equipment->GetEquippedItemId() : INDEX_NONE;
+	const FWeaponInventoryEntry* Entry = Inventory != nullptr ? Inventory->GetInventoryEntryByItemId(ItemId) : nullptr;
+	const UWeaponDataAsset* WeaponDefinition = Entry != nullptr ? Entry->WeaponDefinition : nullptr;
+	const float ReloadDuration = WeaponDefinition != nullptr ? WeaponDefinition->AmmoConfig.ReloadDurationSeconds : 0.f;
 	if (IsWeaponInteractionBlocked() || IsReloading() || Inventory == nullptr || Equipment == nullptr
-		|| !Inventory->CanReload(Equipment->GetEquippedItemId()) || Pawn->GetReloadDuration() <= 0.f)
+		|| ItemId == INDEX_NONE || !Inventory->CanReload(ItemId)
+		|| !FMath::IsFinite(ReloadDuration) || ReloadDuration <= 0.f)
 	{
 		return;
 	}
 
-	ReloadItemId = Equipment->GetEquippedItemId();
-	ReloadStartServerTime = GetWorld()->GetTimeSeconds();
-	HandleFireInputReleased();
-	// Ability cancellation can synchronously uninitialize or kill this Pawn.
-	if (!IsReloading() || IsWeaponInteractionBlocked())
+	AActor* OwnerActor = GetOwner();
+	if (OwnerActor == nullptr || !OwnerActor->HasAuthority())
 	{
 		return;
 	}
+	ReloadItemId = ItemId;
+	const uint32 StartedReloadGeneration = ++ReloadGeneration;
+	ReloadState.StartServerTime = GetWorld()->GetTimeSeconds();
+	ReloadState.DurationSeconds = ReloadDuration;
+	ReloadState.Sequence = StartedReloadGeneration;
+	HandleFireInputReleased();
+	// Ability cancellation can synchronously uninitialize or kill this Pawn.
+	if (ReloadGeneration != StartedReloadGeneration || !IsReloading())
+	{
+		return;
+	}
+	if (!IsValid(OwnerActor) || OwnerActor->IsActorBeingDestroyed() || OwnerActor != GetOwner())
+	{
+		return;
+	}
+	if (IsWeaponInteractionBlocked() || GetOwningWeaponEquipmentComponent() != Equipment
+		|| Equipment->GetEquippedItemId() != ItemId || GetOwningInventoryComponent() != Inventory
+		|| !Inventory->CanReload(ItemId))
+	{
+		CancelReload();
+		return;
+	}
 	SetAimInputPressed(false);
-	GetWorld()->GetTimerManager().SetTimer(ReloadTimer, this, &UShooterCombatComponent::FinishReload, Pawn->GetReloadDuration(), false);
-	OnRep_ReloadStartServerTime();
-	GetOwner()->ForceNetUpdate();
+	if (ReloadGeneration != StartedReloadGeneration || !IsReloading())
+	{
+		return;
+	}
+	if (!IsValid(OwnerActor) || OwnerActor->IsActorBeingDestroyed() || OwnerActor != GetOwner())
+	{
+		return;
+	}
+	if (IsWeaponInteractionBlocked() || GetOwningWeaponEquipmentComponent() != Equipment
+		|| Equipment->GetEquippedItemId() != ItemId || GetOwningInventoryComponent() != Inventory
+		|| !Inventory->CanReload(ItemId))
+	{
+		CancelReload();
+		return;
+	}
+	GetWorld()->GetTimerManager().SetTimer(ReloadTimer, this, &UShooterCombatComponent::FinishReload, ReloadDuration, false);
+	OwnerActor->ForceNetUpdate();
+	OnRep_ReloadState();
 }
 
 void UShooterCombatComponent::FinishReload()
 {
-	APlayerCharacter* Pawn = Cast<APlayerCharacter>(GetOwner());
-	UShooterInventoryComponent* Inventory = Pawn != nullptr ? Pawn->GetInventoryComponent() : nullptr;
+	UShooterInventoryComponent* Inventory = GetOwningInventoryComponent();
 	const UShooterWeaponEquipmentComponent* Equipment = GetOwningWeaponEquipmentComponent();
-	if (!IsWeaponInteractionBlocked() && Inventory != nullptr && Equipment != nullptr && Equipment->GetEquippedItemId() == ReloadItemId)
+	const int32 ItemId = ReloadItemId;
+	if (IsReloading() && !IsWeaponInteractionBlocked() && Inventory != nullptr && Equipment != nullptr
+		&& Equipment->GetEquippedItemId() == ItemId)
 	{
-		Inventory->ReloadMagazine(ReloadItemId);
+		Inventory->ReloadMagazine(ItemId);
 	}
 	CancelReload();
 }
 
 void UShooterCombatComponent::CancelReload()
 {
+	const bool bWasReloading = IsReloading();
 	if (GetWorld() != nullptr)
 	{
 		GetWorld()->GetTimerManager().ClearTimer(ReloadTimer);
 	}
 	ReloadItemId = INDEX_NONE;
-	if (GetOwner()->HasAuthority())
+	if (!bWasReloading)
 	{
-		ReloadStartServerTime = -1.f;
-		GetOwner()->ForceNetUpdate();
+		return;
 	}
-	if (APlayerCharacter* Pawn = Cast<APlayerCharacter>(GetOwner()))
+	++ReloadGeneration;
+	AActor* OwnerActor = GetOwner();
+	if (OwnerActor != nullptr && OwnerActor->HasAuthority())
 	{
-		Pawn->StopFirstPersonReload();
+		ReloadState = FShooterReloadState();
+		OwnerActor->ForceNetUpdate();
+		OnRep_ReloadState();
 	}
 }
 
-void UShooterCombatComponent::OnRep_ReloadStartServerTime()
+void UShooterCombatComponent::OnRep_ReloadState()
 {
-	APlayerCharacter* Pawn = Cast<APlayerCharacter>(GetOwner());
-	if (Pawn == nullptr)
-	{
-		return;
-	}
-	if (!IsReloading())
-	{
-		Pawn->StopFirstPersonReload();
-		return;
-	}
-	const AGameStateBase* GameState = GetWorld()->GetGameState();
-	const float ServerTime = GameState != nullptr ? GameState->GetServerWorldTimeSeconds() : GetWorld()->GetTimeSeconds();
-	const float Elapsed = FMath::Max(0.f, ServerTime - ReloadStartServerTime);
-	if (Elapsed < Pawn->GetReloadDuration())
-	{
-		Pawn->PlayFirstPersonReload(Elapsed);
-	}
+	OnReloadStateChanged.Broadcast();
 }
 
 void UShooterCombatComponent::EndPlay(const EEndPlayReason::Type EndPlayReason)
