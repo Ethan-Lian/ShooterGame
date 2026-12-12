@@ -2,17 +2,9 @@
 
 #include "AbilitySystemComponent.h"
 #include "AbilitySystem/ShooterGameplayTags.h"
-#include "Components/ShooterWeaponEquipmentComponent.h"
-#include "Components/ShooterMovementStateComponent.h"
 #include "Interfaces/ShooterCombatInterface.h"
-#include "Interfaces/ShooterEquipmentInterface.h"
 #include "Net/UnrealNetwork.h"
-#include "Components/ShooterInventoryComponent.h"
-#include "Weapon/ShooterWeaponInstance.h"
-#include "Weapon/WeaponDataAsset.h"
-#include "GameFramework/GameStateBase.h"
 #include "GameState/ShooterGameState.h"
-#include "TimerManager.h"
 #include "Engine/World.h"
 
 UShooterCombatComponent::UShooterCombatComponent()
@@ -25,208 +17,56 @@ UShooterCombatComponent::UShooterCombatComponent()
 void UShooterCombatComponent::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
 {
 	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
-	DOREPLIFETIME(UShooterCombatComponent, bIsAiming);
 	DOREPLIFETIME(UShooterCombatComponent, ReloadState);
 }
 
-bool UShooterCombatComponent::StartFireInput()
+bool UShooterCombatComponent::IsAiming() const
 {
-	UAbilitySystemComponent* ASC = GetOwningAbilitySystemComponent();
-	const UShooterWeaponEquipmentComponent* Equipment = GetOwningWeaponEquipmentComponent();
-	if (bIsFireInputPressed || IsWeaponInteractionBlocked() || IsReloading()
-		|| !ASC || !Equipment || !Equipment->GetReadyFireSpec(*ASC))
-	{
-		return false;
-	}
-
-	bIsFireInputPressed = true;
-	if (IShooterCombatInterface* CombatOwner = Cast<IShooterCombatInterface>(GetOwner()))
-	{
-		if (UShooterMovementStateComponent* Movement = CombatOwner->GetShooterMovementStateComponent())
-		{
-			Movement->StopSprintInput();
-		}
-	}
-	// Cancelling sprint can synchronously uninitialize this Pawn through GAS callbacks.
-	const FGameplayAbilitySpec* Spec = Equipment->GetReadyFireSpec(*ASC);
-	if (!bIsFireInputPressed || IsWeaponInteractionBlocked() || IsReloading() || !Spec)
-	{
-		bIsFireInputPressed = false;
-		return false;
-	}
-
-	AActor* OwnerActor = GetOwner();
-	if (OwnerActor != nullptr && OwnerActor->HasAuthority())
-	{
-		ASC->TryActivateAbility(Spec->Handle);
-	}
-	else
-	{
-		ServerStartFire();
-	}
-
-	return true;
+	const UAbilitySystemComponent* ASC = GetOwningAbilitySystemComponent();
+	return ASC && ASC->GetAvatarActor() == GetOwner() && ASC->HasMatchingGameplayTag(TAG_State_Weapon_Aiming);
 }
 
-bool UShooterCombatComponent::StopFireInput()
+bool UShooterCombatComponent::IsFiring() const
 {
-	if (!bIsFireInputPressed)
-	{
-		return false;
-	}
-
-	bIsFireInputPressed = false;
-
-	AActor* OwnerActor = GetOwner();
-	if (OwnerActor != nullptr && OwnerActor->HasAuthority())
-	{
-		HandleFireInputReleased();
-	}
-	else
-	{
-		ServerStopFire();
-	}
-
-	return true;
+	const UAbilitySystemComponent* ASC = GetOwningAbilitySystemComponent();
+	return ASC && ASC->GetAvatarActor() == GetOwner() && ASC->HasMatchingGameplayTag(TAG_State_Weapon_Firing);
 }
 
-bool UShooterCombatComponent::StartAimInput()
+void UShooterCombatComponent::HandleOwnerDeath()
 {
-	if (bIsAiming || bOwnerDeathHandled || IsReloading())
-	{
-		return false;
-	}
-
-	if (const UAbilitySystemComponent* AbilitySystemComponent = GetOwningAbilitySystemComponent())
-	{
-		if (AbilitySystemComponent->HasMatchingGameplayTag(TAG_State_Dead))
-		{
-			return false;
-		}
-	}
-
-	SetAimInputPressed(true);
-
-	AActor* OwnerActor = GetOwner();
-	if (OwnerActor != nullptr && !OwnerActor->HasAuthority())
-	{
-		ServerStartAim();
-	}
-
-	return true;
-}
-
-bool UShooterCombatComponent::StopAimInput()
-{
-	if (!bIsAiming)
-	{
-		return false;
-	}
-
-	SetAimInputPressed(false);
-
-	AActor* OwnerActor = GetOwner();
-	if (OwnerActor != nullptr && !OwnerActor->HasAuthority())
-	{
-		ServerStopAim();
-	}
-
-	return true;
-}
-
-bool UShooterCombatComponent::HandleOwnerDeath()
-{
-	if (bOwnerDeathHandled)
-	{
-		return false;
-	}
-
 	bOwnerDeathHandled = true;
-	CancelReload();
-
-	const bool bFireInputStopped = bIsFireInputPressed;
-	bIsFireInputPressed = false;
-	SetAimInputPressed(false);
-
-	return bFireInputStopped;
+	ClearReload(ReloadState.Sequence);
 }
 
 void UShooterCombatComponent::HandleOwnerRespawn()
 {
-	if (!bOwnerDeathHandled)
-	{
-		return;
-	}
 	bOwnerDeathHandled = false;
-	bIsFireInputPressed = false;
-	SetAimInputPressed(false);
 }
 
 void UShooterCombatComponent::HandleMatchEnded()
 {
-	CancelReload();
-	bIsFireInputPressed = false;
-	SetAimInputPressed(false);
+	UAbilitySystemComponent* ASC = GetOwningAbilitySystemComponent();
+	if (ASC && ASC->GetAvatarActor() == GetOwner())
+	{
+		FGameplayTagContainer Actions;
+		Actions.AddTag(TAG_Ability_Weapon_Fire);
+		Actions.AddTag(TAG_Ability_Weapon_Aim);
+		Actions.AddTag(TAG_Ability_Weapon_Reload);
+		ASC->CancelAbilities(&Actions);
+	}
+	ClearReload(ReloadState.Sequence);
 }
 
 void UShooterCombatComponent::UninitializeForPawn()
 {
-	CancelReload();
+	ClearReload(ReloadState.Sequence);
 	bOwnerDeathHandled = false;
-	bIsFireInputPressed = false;
-	SetAimInputPressed(false);
 }
 
 UAbilitySystemComponent* UShooterCombatComponent::GetOwningAbilitySystemComponent() const
 {
 	const IShooterCombatInterface* CombatOwner = Cast<IShooterCombatInterface>(GetOwner());
 	return CombatOwner != nullptr ? CombatOwner->GetShooterAbilitySystemComponent() : nullptr;
-}
-
-UShooterWeaponEquipmentComponent* UShooterCombatComponent::GetOwningWeaponEquipmentComponent() const
-{
-	const IShooterEquipmentInterface* EquipmentOwner = Cast<IShooterEquipmentInterface>(GetOwner());
-	return EquipmentOwner != nullptr ? EquipmentOwner->GetShooterWeaponEquipmentComponent() : nullptr;
-}
-
-UShooterInventoryComponent* UShooterCombatComponent::GetOwningInventoryComponent() const
-{
-	const IShooterEquipmentInterface* EquipmentOwner = Cast<IShooterEquipmentInterface>(GetOwner());
-	return EquipmentOwner != nullptr ? EquipmentOwner->GetShooterInventoryComponent() : nullptr;
-}
-
-void UShooterCombatComponent::HandleFireInputReleased()
-{
-	bIsFireInputPressed = false;
-	UAbilitySystemComponent* ASC = GetOwningAbilitySystemComponent();
-	const UShooterWeaponEquipmentComponent* Equipment = GetOwningWeaponEquipmentComponent();
-	if (ASC && Equipment)
-	{
-		const FGameplayAbilitySpec* Spec = Equipment->GetReadyFireSpec(*ASC);
-		if (Spec && Spec->IsActive())
-		{
-			ASC->CancelAbilityHandle(Spec->Handle);
-		}
-	}
-}
-
-void UShooterCombatComponent::SetAimInputPressed(bool bNewIsAiming)
-{
-	if (bNewIsAiming && (IsWeaponInteractionBlocked() || IsReloading()))
-	{
-		return;
-	}
-	if (bIsAiming == bNewIsAiming)
-	{
-		return;
-	}
-
-	bIsAiming = bNewIsAiming;
-
-	if (IShooterCombatInterface* CombatOwner = Cast<IShooterCombatInterface>(GetOwner()))
-	{
-		CombatOwner->HandleShooterAimStateChanged(bIsAiming);
-	}
 }
 
 bool UShooterCombatComponent::IsWeaponInteractionBlocked() const
@@ -242,150 +82,23 @@ bool UShooterCombatComponent::IsWeaponInteractionBlocked() const
 		|| ShooterGameState == nullptr || !ShooterGameState->IsMatchGameplayAllowed();
 }
 
-void UShooterCombatComponent::OnRep_IsAiming()
+void UShooterCombatComponent::PublishReload(float Duration, uint32& OutSequence)
 {
-	if (IShooterCombatInterface* CombatOwner = Cast<IShooterCombatInterface>(GetOwner()))
-	{
-		CombatOwner->HandleShooterAimStateChanged(bIsAiming);
-	}
-}
-
-void UShooterCombatComponent::ServerStartFire_Implementation()
-{
-	StartFireInput();
-}
-
-void UShooterCombatComponent::ServerStopFire_Implementation()
-{
-	StopFireInput();
-}
-
-void UShooterCombatComponent::ServerStartAim_Implementation()
-{
-	SetAimInputPressed(true);
-}
-
-void UShooterCombatComponent::ServerStopAim_Implementation()
-{
-	SetAimInputPressed(false);
-}
-
-void UShooterCombatComponent::StartReloadInput()
-{
-	if (IsWeaponInteractionBlocked() || IsReloading())
-	{
-		return;
-	}
-	StopFireInput();
-	if (GetOwner()->HasAuthority())
-	{
-		BeginReload();
-	}
-	else
-	{
-		ServerReload();
-	}
-}
-
-void UShooterCombatComponent::ServerReload_Implementation()
-{
-	BeginReload();
-}
-
-void UShooterCombatComponent::BeginReload()
-{
-	UShooterInventoryComponent* Inventory = GetOwningInventoryComponent();
-	UShooterWeaponEquipmentComponent* Equipment = GetOwningWeaponEquipmentComponent();
-	const int32 ItemId = Equipment != nullptr ? Equipment->GetEquippedItemId() : INDEX_NONE;
-	const UShooterWeaponInstance* Weapon = Inventory != nullptr ? Inventory->FindWeaponByItemId(ItemId) : nullptr;
-	const UWeaponDataAsset* WeaponDefinition = Weapon != nullptr ? Weapon->GetDefinition() : nullptr;
-	const float ReloadDuration = WeaponDefinition != nullptr ? WeaponDefinition->AmmoConfig.ReloadDurationSeconds : 0.f;
-	if (IsWeaponInteractionBlocked() || IsReloading() || Inventory == nullptr || Equipment == nullptr
-		|| ItemId == INDEX_NONE || !Inventory->CanReload(ItemId)
-		|| !FMath::IsFinite(ReloadDuration) || ReloadDuration <= 0.f)
-	{
-		return;
-	}
-
-	AActor* OwnerActor = GetOwner();
-	if (OwnerActor == nullptr || !OwnerActor->HasAuthority())
-	{
-		return;
-	}
-	ReloadItemId = ItemId;
-	const uint32 StartedReloadGeneration = ++ReloadGeneration;
+	check(GetOwner()->HasAuthority());
+	OutSequence = ++ReloadGeneration;
 	ReloadState.StartServerTime = GetWorld()->GetTimeSeconds();
-	ReloadState.DurationSeconds = ReloadDuration;
-	ReloadState.Sequence = StartedReloadGeneration;
-	HandleFireInputReleased();
-	// Ability cancellation can synchronously uninitialize or kill this Pawn.
-	if (ReloadGeneration != StartedReloadGeneration || !IsReloading())
-	{
-		return;
-	}
-	if (!IsValid(OwnerActor) || OwnerActor->IsActorBeingDestroyed() || OwnerActor != GetOwner())
-	{
-		return;
-	}
-	if (IsWeaponInteractionBlocked() || GetOwningWeaponEquipmentComponent() != Equipment
-		|| Equipment->GetEquippedItemId() != ItemId || GetOwningInventoryComponent() != Inventory
-		|| !Inventory->CanReload(ItemId))
-	{
-		CancelReload();
-		return;
-	}
-	SetAimInputPressed(false);
-	if (ReloadGeneration != StartedReloadGeneration || !IsReloading())
-	{
-		return;
-	}
-	if (!IsValid(OwnerActor) || OwnerActor->IsActorBeingDestroyed() || OwnerActor != GetOwner())
-	{
-		return;
-	}
-	if (IsWeaponInteractionBlocked() || GetOwningWeaponEquipmentComponent() != Equipment
-		|| Equipment->GetEquippedItemId() != ItemId || GetOwningInventoryComponent() != Inventory
-		|| !Inventory->CanReload(ItemId))
-	{
-		CancelReload();
-		return;
-	}
-	GetWorld()->GetTimerManager().SetTimer(ReloadTimer, this, &UShooterCombatComponent::FinishReload, ReloadDuration, false);
-	OwnerActor->ForceNetUpdate();
+	ReloadState.DurationSeconds = Duration;
+	ReloadState.Sequence = OutSequence;
+	GetOwner()->ForceNetUpdate();
 	OnRep_ReloadState();
 }
 
-void UShooterCombatComponent::FinishReload()
+void UShooterCombatComponent::ClearReload(uint32 Sequence)
 {
-	UShooterInventoryComponent* Inventory = GetOwningInventoryComponent();
-	const UShooterWeaponEquipmentComponent* Equipment = GetOwningWeaponEquipmentComponent();
-	const int32 ItemId = ReloadItemId;
-	if (IsReloading() && !IsWeaponInteractionBlocked() && Inventory != nullptr && Equipment != nullptr
-		&& Equipment->GetEquippedItemId() == ItemId)
+	if (GetOwner()->HasAuthority() && ReloadState.IsActive() && ReloadState.Sequence == Sequence)
 	{
-		Inventory->ReloadMagazine(ItemId);
-	}
-	CancelReload();
-}
-
-void UShooterCombatComponent::CancelReload()
-{
-	const bool bWasReloading = IsReloading();
-	if (GetWorld() != nullptr)
-	{
-		GetWorld()->GetTimerManager().ClearTimer(ReloadTimer);
-	}
-	ReloadItemId = INDEX_NONE;
-	if (!bWasReloading)
-	{
-		return;
-	}
-	++ReloadGeneration;
-	AActor* OwnerActor = GetOwner();
-	if (OwnerActor != nullptr && OwnerActor->HasAuthority())
-	{
-		ReloadState = FShooterReloadState();
-		OwnerActor->ForceNetUpdate();
+		ReloadState = {};
+		GetOwner()->ForceNetUpdate();
 		OnRep_ReloadState();
 	}
 }
@@ -393,10 +106,4 @@ void UShooterCombatComponent::CancelReload()
 void UShooterCombatComponent::OnRep_ReloadState()
 {
 	OnReloadStateChanged.Broadcast();
-}
-
-void UShooterCombatComponent::EndPlay(const EEndPlayReason::Type EndPlayReason)
-{
-	CancelReload();
-	Super::EndPlay(EndPlayReason);
 }

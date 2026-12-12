@@ -14,6 +14,7 @@ class SHOOTERGAME_API UShooterWeaponInstance : public UObject
 public:
 	int32 GetItemId() const { return ItemId; }
 	UWeaponDataAsset* GetDefinition() const { return Definition; }
+	uint32 GetMagazineRevision() const { return MagazineRevision; }
 	int32 GetCurrentMagazineAmmo() const { return CurrentMagazineAmmo; }
 
 	// Server game time. A release or reload does not reset this deadline.
@@ -40,4 +41,8 @@ private:
 
 	UPROPERTY(Replicated, VisibleInstanceOnly, Category = "Weapon")
 	int32 CurrentMagazineAmmo = 0;
+
+	// Orders reliable shot snapshots against later replicated reloads.
+	UPROPERTY(Replicated)
+	uint32 MagazineRevision = 0;
 };

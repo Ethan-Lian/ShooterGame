@@ -1,7 +1,10 @@
 #pragma once
 
-#include "Abilities/GameplayAbility.h"
+#include "AbilitySystem/Abilities/GA_WeaponAction.h"
+#include "AbilitySystem/ShooterShot.h"
 #include "GA_FireWeapon.generated.h"
+
+class UShooterWeaponInstance;
 
 class APawn;
 class AShooterWeaponEquipmentActor;
@@ -11,14 +14,18 @@ class UGameplayEffect;
 struct FWeaponFireConfig;
 
 UCLASS()
-class SHOOTERGAME_API UGA_FireWeapon : public UGameplayAbility
+class SHOOTERGAME_API UGA_FireWeapon : public UGA_WeaponAction
 {
 	GENERATED_BODY()
 
 public:
 	UGA_FireWeapon();
 
-	// Starts the server-authoritative automatic fire loop.
+	virtual bool CanActivateAbility(FGameplayAbilitySpecHandle Handle, const FGameplayAbilityActorInfo* ActorInfo,
+		const FGameplayTagContainer* SourceTags, const FGameplayTagContainer* TargetTags,
+		FGameplayTagContainer* OptionalRelevantTags) const override;
+
+	// One activation per press, with a shared release event.
 	virtual void ActivateAbility(
 		const FGameplayAbilitySpecHandle Handle,
 		const FGameplayAbilityActorInfo* ActorInfo,
@@ -33,12 +40,24 @@ public:
 		bool bReplicateEndAbility,
 		bool bWasCancelled) override;
 
+	FShooterShotSnapshot ProcessShotRequest(const FShooterShotRequest& Request, const UShooterWeaponInstance& Weapon);
+	void ReceiveShotSnapshot(const FShooterShotRequest& Request, const FShooterShotSnapshot& Snapshot);
+	int32 GetDisplayAmmo(const UShooterWeaponInstance& Weapon) const;
+
 private:
-	enum class EShotTrigger : uint8 { Press, Repeat };
-	void TryFire(EShotTrigger Trigger);
+	void PredictShot();
+	EShooterShotResult ResolveRequestedShot(const FShooterShotRequest& Request);
+	static int32 ReconcileMagazine(const FShooterShotSnapshot& Snapshot, TArray<uint32>& Pending);
+
+	// InstancedPerActor: retained across EndAbility, discarded when the grant is removed.
+	uint32 NextShotId = 1;
+	TArray<uint32> PendingShots;
+	FShooterShotSnapshot LastSnapshot;
+	int32 DisplayAmmo = 0;
 
 	// InstancedPerActor may end and reactivate during a synchronous GAS callback.
 	uint32 ActivationSerial = 0;
+	bool bHasAcceptedShotThisPress = false;
 
 	// Starts the next delay task for automatic fire.
 	void QueueNextShot(float FireInterval);

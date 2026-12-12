@@ -60,7 +60,7 @@ void UShooterAmmoWidget::RefreshAmmoDisplay()
 	}
 
 	const bool bReloading = Combat->IsReloading();
-	const int32 MagazineAmmo = Weapon->GetCurrentMagazineAmmo();
+	const int32 MagazineAmmo = Equipment->GetDisplayAmmo(*Weapon);
 	const bool bEmpty = MagazineAmmo == 0;
 	const FLinearColor AmmoColor = bEmpty ? ShooterHUDStyle::Danger : ShooterHUDStyle::White;
 	AmmoCountText->SetText(FText::Format(

@@ -271,7 +271,7 @@ bool UShooterMovementStateComponent::RefreshSprintAbilityState()
 {
 	const IShooterCombatInterface* CombatOwner = Cast<IShooterCombatInterface>(GetOwner());
 	const UShooterCombatComponent* Combat = CombatOwner != nullptr ? CombatOwner->GetShooterCombatComponent() : nullptr;
-	if (Combat != nullptr && Combat->IsFireInputPressed())
+	if (Combat != nullptr && Combat->IsFiring())
 	{
 		// Require a fresh sprint press after firing, including delayed server input.
 		bSprintInputPressed = false;

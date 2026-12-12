@@ -9,6 +9,7 @@ void UShooterWeaponInstance::GetLifetimeReplicatedProps(TArray<FLifetimeProperty
 	DOREPLIFETIME(UShooterWeaponInstance, ItemId);
 	DOREPLIFETIME(UShooterWeaponInstance, Definition);
 	DOREPLIFETIME(UShooterWeaponInstance, CurrentMagazineAmmo);
+	DOREPLIFETIME(UShooterWeaponInstance, MagazineRevision);
 }
 
 void UShooterWeaponInstance::Initialize(int32 InItemId, UWeaponDataAsset& InDefinition)
@@ -26,6 +27,7 @@ bool UShooterWeaponInstance::TryCommitShot(double Now)
 	}
 
 	--CurrentMagazineAmmo;
+	++MagazineRevision;
 	NextAllowedFireTime = Now + Definition->FireConfig.FireInterval;
 	return true;
 }
@@ -43,5 +45,6 @@ bool UShooterWeaponInstance::ReloadMagazine()
 	}
 
 	CurrentMagazineAmmo = Definition->AmmoConfig.MagazineSize;
+	++MagazineRevision;
 	return true;
 }

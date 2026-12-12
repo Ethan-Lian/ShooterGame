@@ -19,12 +19,10 @@ UShooterGameplayCueNotify_WeaponFire::UShooterGameplayCueNotify_WeaponFire()
 bool UShooterGameplayCueNotify_WeaponFire::OnExecute_Implementation(AActor* MyTarget, const FGameplayCueParameters& Parameters) const
 {
 	Super::OnExecute_Implementation(MyTarget, Parameters);
-	if (APlayerCharacter* Pawn = Cast<APlayerCharacter>(Parameters.Instigator.Get()))
+	const APlayerCharacter* Shooter = Cast<APlayerCharacter>(Parameters.Instigator.Get());
+	if (!Shooter || Shooter != MyTarget || Shooter->IsDead() || Shooter->GetEquippedWeapon() != Parameters.EffectCauser.Get())
 	{
-		if (UShooterFirstPersonPresentationComponent* Presentation = Pawn->GetFirstPersonPresentationComponent())
-		{
-			Presentation->PlayConfirmedFire();
-		}
+		return false;
 	}
 
 	AShooterWeaponEquipmentActor* Weapon = nullptr;
@@ -35,6 +33,10 @@ bool UShooterGameplayCueNotify_WeaponFire::OnExecute_Implementation(AActor* MyTa
 		return false;
 	}
 
+	if (UShooterFirstPersonPresentationComponent* Presentation = Shooter->GetFirstPersonPresentationComponent())
+	{
+		Presentation->PlayConfirmedFire();
+	}
 	const FWeaponFireConfig& FireConfig = Weapon->GetWeaponDefinition()->FireConfig;
 	if (FireConfig.MuzzleSocketName.IsNone() || !WeaponMesh->DoesSocketExist(FireConfig.MuzzleSocketName))
 	{

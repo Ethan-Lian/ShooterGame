@@ -20,6 +20,8 @@ public:
 
 	const UShooterWeaponInstance* FindWeaponByItemId(int32 ItemId) const;
 
+	UShooterWeaponInstance* GetSlotForPawn(const APawn& Pawn, int32 Slot) const;
+
 	// Returns the primary slot. Repeated initialization preserves both instances.
 	UShooterWeaponInstance* InitializeLoadout(APawn& Pawn, UWeaponDataAsset& Primary, UWeaponDataAsset& Secondary);
 	void ClearLoadoutForPawn(const APawn& Pawn);

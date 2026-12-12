@@ -10,7 +10,6 @@ class AShooterWeaponEquipmentActor;
 class UAbilitySystemComponent;
 class UShooterWeaponInstance;
 class UWeaponDataAsset;
-struct FGameplayAbilitySpec;
 
 UCLASS(ClassGroup = (ShooterGame), Blueprintable, BlueprintType, meta = (BlueprintSpawnableComponent))
 class SHOOTERGAME_API UShooterWeaponEquipmentComponent : public UActorComponent
@@ -34,7 +33,9 @@ public:
 	int32 GetEquippedItemId() const { return EquippedItemId; }
 
 	// The owner may receive the handle, spec and source instance in any order.
-	const FGameplayAbilitySpec* GetReadyFireSpec(const UAbilitySystemComponent& ASC) const;
+	bool IsCurrentWeaponSpec(const UAbilitySystemComponent& ASC, FGameplayAbilitySpecHandle Handle) const;
+	int32 GetDisplayAmmo(const UShooterWeaponInstance& Weapon) const;
+	void SwitchToSlot(int32 Slot, FGameplayAbilitySpecHandle RequestHandle);
 
 	void RefreshEquipmentForPawnReady();
 	void RefreshPresentation();
@@ -42,6 +43,8 @@ public:
 
 private:
 	void EquipDefaultWeapon(APlayerCharacter& Pawn, AShooterPlayerState& PlayerState);
+	void BindWeapon(AShooterPlayerState& PlayerState, UShooterWeaponInstance& Weapon);
+	void RevokeWeapon(UAbilitySystemComponent* ASC);
 	void SpawnPresentation(APlayerCharacter& Pawn, UWeaponDataAsset& Definition);
 	void ClearLocalEquippedWeaponPresentation(AShooterWeaponEquipmentActor* WeaponToClear);
 
@@ -56,7 +59,10 @@ private:
 	TObjectPtr<UWeaponDataAsset> SecondaryWeaponDefinition;
 
 	UPROPERTY(Replicated)
-	FGameplayAbilitySpecHandle FireAbilityHandle;
+	TArray<FGameplayAbilitySpecHandle> WeaponHandles;
+
+	FGameplayAbilitySpecHandle SwitchHandle;
+	bool bChangingWeapon = false;
 
 	// Replicated weapon pointer used by remote attachment logic and weapon presentation.
 	UPROPERTY(ReplicatedUsing = OnRep_EquippedWeapon, VisibleInstanceOnly, BlueprintReadOnly, Category = "Player|Combat", meta = (AllowPrivateAccess = "true"))

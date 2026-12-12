@@ -107,6 +107,8 @@ void AShooterPlayerController::SetupInputComponent()
 	ShooterInputComponent->BindNativeAction(InputConfig, TAG_Input_Crouch, ETriggerEvent::Started, this, &AShooterPlayerController::HandleCrouchStarted, InputBindHandles);
 	ShooterInputComponent->BindNativeAction(InputConfig, TAG_Input_Crouch, ETriggerEvent::Completed, this, &AShooterPlayerController::HandleCrouchCompleted, InputBindHandles);
 	ShooterInputComponent->BindNativeAction(InputConfig, TAG_Input_Crouch, ETriggerEvent::Canceled, this, &AShooterPlayerController::HandleCrouchCompleted, InputBindHandles);
+	InputComponent->BindKey(EKeys::One, IE_Pressed, this, &AShooterPlayerController::HandleWeaponSlot);
+	InputComponent->BindKey(EKeys::Two, IE_Pressed, this, &AShooterPlayerController::HandleWeaponSlot);
 	ShooterInputComponent->BindAbilityActions(
 		InputConfig,
 		this,
@@ -346,14 +348,8 @@ void AShooterPlayerController::ClearMatchInput()
 
 void AShooterPlayerController::ClearHeldGameplayInput()
 {
-	if (UShooterCombatComponent* Combat = GetControlledCombatComponent())
-	{
-		Combat->StopFireInput();
-	}
-	if (UShooterCombatComponent* Combat = GetControlledCombatComponent())
-	{
-		Combat->StopAimInput();
-	}
+	HandleAbilityInputReleased(TAG_Input_Fire);
+	HandleAbilityInputReleased(TAG_Input_Aim);
 	if (UShooterMovementStateComponent* Movement = GetControlledMovementStateComponent())
 	{
 		Movement->StopSprintInput();
@@ -411,21 +407,12 @@ void AShooterPlayerController::HandleAbilityInputPressed(FGameplayTag InputTag)
 	{
 		return;
 	}
-	if (InputTag == TAG_Input_Reload)
+	if (InputTag == TAG_Input_Fire || InputTag == TAG_Input_Aim)
 	{
-		if (UShooterCombatComponent* Combat = GetControlledCombatComponent())
+		if (UShooterMovementStateComponent* Movement = GetControlledMovementStateComponent())
 		{
-			Combat->StartReloadInput();
+			Movement->StopSprintInput();
 		}
-		return;
-	}
-	if (InputTag == TAG_Input_Fire)
-	{
-		if (UShooterCombatComponent* CombatComponent = GetControlledCombatComponent())
-		{
-			CombatComponent->StartFireInput();
-		}
-		return;
 	}
 
 	if (InputTag == TAG_Input_Sprint)
@@ -445,15 +432,6 @@ void AShooterPlayerController::HandleAbilityInputPressed(FGameplayTag InputTag)
 
 void AShooterPlayerController::HandleAbilityInputReleased(FGameplayTag InputTag)
 {
-	if (InputTag == TAG_Input_Fire)
-	{
-		if (UShooterCombatComponent* CombatComponent = GetControlledCombatComponent())
-		{
-			CombatComponent->StopFireInput();
-		}
-		return;
-	}
-
 	if (InputTag == TAG_Input_Sprint)
 	{
 		if (UShooterMovementStateComponent* MovementStateComponent = GetControlledMovementStateComponent())
@@ -491,36 +469,25 @@ void AShooterPlayerController::HandleJumpCompleted()
 	}
 }
 
-void AShooterPlayerController::HandleAimStarted()
+void AShooterPlayerController::HandleWeaponSlot(FKey Key)
 {
-	if (IsGameplayInputBlocked() || IsControlledPawnDead())
+	if (!IsGameplayInputBlocked())
 	{
-		return;
-	}
-
-	if (UShooterMovementStateComponent* MovementStateComponent = GetControlledMovementStateComponent())
-	{
-		if (MovementStateComponent->IsSprinting())
+		if (UShooterAbilitySystemComponent* ASC = GetControlledShooterAbilitySystemComponent())
 		{
-			MovementStateComponent->StopSprintInput();
+			ASC->RequestWeaponSlot(Key == EKeys::One ? 0 : 1);
 		}
 	}
+}
 
-	if (UShooterCombatComponent* CombatComponent = GetControlledCombatComponent())
-	{
-		CombatComponent->StartAimInput();
-	}
+void AShooterPlayerController::HandleAimStarted()
+{
+	HandleAbilityInputPressed(TAG_Input_Aim);
 }
 
 void AShooterPlayerController::HandleAimCompleted()
 {
-	if (!IsControlledPawnDead())
-	{
-		if (UShooterCombatComponent* CombatComponent = GetControlledCombatComponent())
-		{
-			CombatComponent->StopAimInput();
-		}
-	}
+	HandleAbilityInputReleased(TAG_Input_Aim);
 }
 
 void AShooterPlayerController::HandleCrouchStarted()

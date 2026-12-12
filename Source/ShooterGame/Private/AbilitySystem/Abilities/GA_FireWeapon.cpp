@@ -1,5 +1,6 @@
 #include "AbilitySystem/Abilities/GA_FireWeapon.h"
 #include "AbilitySystem/ShooterGameplayTags.h"
+#include "AbilitySystem/ShooterAbilitySystemComponent.h"
 #include "Abilities/Tasks/AbilityTask_WaitDelay.h"
 #include "AbilitySystemBlueprintLibrary.h"
 #include "AbilitySystemComponent.h"
@@ -110,18 +111,29 @@ namespace
 
 UGA_FireWeapon::UGA_FireWeapon()
 {
-	InstancingPolicy = EGameplayAbilityInstancingPolicy::InstancedPerActor;
-
-	// only server can execute fire logic
-	NetExecutionPolicy = EGameplayAbilityNetExecutionPolicy::ServerOnly;
-	NetSecurityPolicy = EGameplayAbilityNetSecurityPolicy::ServerOnly;
-
+	ActivationOwnedTags.AddTag(TAG_State_Weapon_Firing);
 	FGameplayTagContainer AbilityTagContainer;
 	AbilityTagContainer.AddTag(TAG_Ability_Weapon_Fire);
 	SetAssetTags(AbilityTagContainer);
-	ActivationBlockedTags.AddTag(TAG_State_Dead);
 	CancelAbilitiesWithTag.AddTag(TAG_Ability_Movement_Sprint);
 	BlockAbilitiesWithTag.AddTag(TAG_Ability_Movement_Sprint);
+}
+
+bool UGA_FireWeapon::CanActivateAbility(FGameplayAbilitySpecHandle Handle, const FGameplayAbilityActorInfo* ActorInfo,
+	const FGameplayTagContainer* SourceTags, const FGameplayTagContainer* TargetTags,
+	FGameplayTagContainer* OptionalRelevantTags) const
+{
+	if (!Super::CanActivateAbility(Handle, ActorInfo, SourceTags, TargetTags, OptionalRelevantTags))
+	{
+		return false;
+	}
+
+	const APlayerCharacter* Pawn = CastChecked<APlayerCharacter>(ActorInfo->AvatarActor.Get());
+	const UShooterWeaponEquipmentComponent* Equipment = Pawn->GetWeaponEquipmentComponent();
+	const UShooterWeaponInstance* Weapon = Equipment->GetEquippedWeaponInstance();
+	const FWeaponFireConfig& Config = Weapon->GetDefinition()->FireConfig;
+	return Config.DamageEffectClass && FMath::IsFinite(Config.FireInterval) && Config.FireInterval > 0.f
+		&& Equipment->GetDisplayAmmo(*Weapon) > 0;
 }
 
 void UGA_FireWeapon::ActivateAbility(
@@ -131,10 +143,21 @@ void UGA_FireWeapon::ActivateAbility(
 	const FGameplayEventData* TriggerEventData)
 {
 	const uint32 Started = ++ActivationSerial;
+	bHasAcceptedShotThisPress = false;
+
 	Super::ActivateAbility(Handle, ActorInfo, ActivationInfo, TriggerEventData);
-	if (IsActive() && ActivationSerial == Started)
+	if (!IsActive() || ActivationSerial != Started)
 	{
-		TryFire(EShotTrigger::Press);
+		return;
+	}
+	WaitForRelease();
+	if (!IsActive() || ActivationSerial != Started)
+	{
+		return;
+	}
+	if (IsPredictingClient())
+	{
+		PredictShot();
 	}
 }
 
@@ -152,79 +175,6 @@ void UGA_FireWeapon::EndAbility(
 	}
 
 	Super::EndAbility(Handle, ActorInfo, ActivationInfo, bReplicateEndAbility, bWasCancelled);
-}
-
-void UGA_FireWeapon::TryFire(EShotTrigger Trigger)
-{
-	APlayerCharacter* Pawn = Cast<APlayerCharacter>(GetAvatarActorFromActorInfo());
-	UAbilitySystemComponent* ASC = GetAbilitySystemComponentFromActorInfo();
-	UShooterWeaponInstance* Weapon = Cast<UShooterWeaponInstance>(GetCurrentSourceObject());
-	const UWeaponDataAsset* Definition = Weapon ? Weapon->GetDefinition() : nullptr;
-	if (!Pawn || !ASC || !Definition || !Definition->FireConfig.DamageEffectClass
-		|| !FMath::IsFinite(Definition->FireConfig.FireInterval) || Definition->FireConfig.FireInterval <= 0.f)
-	{
-		CancelAbility(CurrentSpecHandle, CurrentActorInfo, CurrentActivationInfo, true);
-		return;
-	}
-
-	const UShooterWeaponEquipmentComponent* Equipment = Pawn->GetWeaponEquipmentComponent();
-	const UShooterCombatComponent* Combat = Pawn->GetCombatComponent();
-	UShooterInventoryComponent* Inventory = Pawn->GetInventoryComponent();
-	const auto CanFire = [&]()
-	{
-		const FGameplayAbilitySpec* Spec = Equipment->GetReadyFireSpec(*ASC);
-		return Spec && Spec->Handle == CurrentSpecHandle && Spec->SourceObject.Get() == Weapon
-			&& Combat->IsFireInputPressed() && !Combat->IsWeaponInteractionBlocked() && !Combat->IsReloading();
-	};
-	if (!CanFire() || Weapon->GetCurrentMagazineAmmo() <= 0)
-	{
-		CancelAbility(CurrentSpecHandle, CurrentActorInfo, CurrentActivationInfo, true);
-		return;
-	}
-
-	const double Remaining = Weapon->GetRemainingFireDelay(GetWorld()->GetTimeSeconds());
-	if (Remaining > 0.0)
-	{
-		// Only an already accepted hold may wait for the deadline.
-		if (Trigger == EShotTrigger::Repeat)
-		{
-			QueueNextShot(static_cast<float>(Remaining));
-		}
-		else
-		{
-			CancelAbility(CurrentSpecHandle, CurrentActorInfo, CurrentActivationInfo, true);
-		}
-		return;
-	}
-
-	const uint32 Started = ActivationSerial;
-	CostGameplayEffectClass = FireCostGameplayEffectClass;
-	CooldownGameplayEffectClass = FireCooldownGameplayEffectClass;
-	const bool bCommitted = CommitAbility(CurrentSpecHandle, CurrentActorInfo, CurrentActivationInfo);
-	if (!IsActive() || ActivationSerial != Started)
-	{
-		return;
-	}
-
-	// GAS callbacks can change possession, equipment or match state.
-	if (!bCommitted || !CanFire() || !Inventory->TryCommitShot(*Weapon))
-	{
-		CancelAbility(CurrentSpecHandle, CurrentActorInfo, CurrentActivationInfo, true);
-		return;
-	}
-
-	AShooterWeaponEquipmentActor* Presentation = Equipment->GetEquippedWeapon();
-	FireHitscanShot(Pawn, IsValid(Presentation) ? Presentation : nullptr, ASC, Definition->FireConfig);
-	if (!IsActive() || ActivationSerial != Started)
-	{
-		return;
-	}
-	if (!CanFire() || Weapon->GetCurrentMagazineAmmo() == 0)
-	{
-		EndAbility(CurrentSpecHandle, CurrentActorInfo, CurrentActivationInfo, true, false);
-		return;
-	}
-	QueueNextShot(static_cast<float>(Weapon->GetRemainingFireDelay(GetWorld()->GetTimeSeconds())));
 }
 
 void UGA_FireWeapon::QueueNextShot(float FireInterval)
@@ -258,6 +208,8 @@ void UGA_FireWeapon::FireHitscanShot(
 		return;
 	}
 
+	// The activation key only predicts the hold. Impacts and damage are authoritative.
+	FScopedPredictionWindow AuthorityWindow(SourceAbilitySystem, FPredictionKey(), false);
 	FHitResult Hit;
 	const bool bHit = TraceWeaponHit(
 		*World, *ShooterPawn, *Controller, EquippedWeaponActor,
@@ -290,11 +242,190 @@ void UGA_FireWeapon::ExecuteFireCue(
 	FireCueParameters.EffectCauser = EquippedWeaponActor;
 	FireCueParameters.SourceObject = EquippedWeaponActor;
 	FireCueParameters.Location = MuzzleLocation;
+	if (!ShooterPawn->HasAuthority())
+	{
+		SourceAbilitySystem->InvokeGameplayCueEvent(TAG_GameplayCue_Weapon_Fire, EGameplayCueEvent::Executed, FireCueParameters);
+		return;
+	}
+
+	// Only the muzzle was predicted. The originating client skips the echo; observers still play it.
+	FScopedPredictionWindow MuzzleWindow(SourceAbilitySystem, CurrentActivationInfo.GetActivationPredictionKey(), false);
 	SourceAbilitySystem->ExecuteGameplayCue(TAG_GameplayCue_Weapon_Fire, FireCueParameters);
 }
 
 void UGA_FireWeapon::HandleRepeatedFire()
 {
 	FireDelayTask = nullptr;
-	TryFire(EShotTrigger::Repeat);
+	PredictShot();
+}
+
+void UGA_FireWeapon::PredictShot()
+{
+	APlayerCharacter* Pawn = Cast<APlayerCharacter>(GetAvatarActorFromActorInfo());
+	UShooterAbilitySystemComponent* ASC = Cast<UShooterAbilitySystemComponent>(GetAbilitySystemComponentFromActorInfo());
+	const UShooterWeaponInstance* Weapon = Cast<UShooterWeaponInstance>(GetCurrentSourceObject());
+	if (!Pawn || !ASC || !Weapon || !IsCurrentWeapon(CurrentSpecHandle, CurrentActorInfo)
+		|| Pawn->GetCombatComponent()->IsReloading())
+	{
+		return;
+	}
+
+	const float Interval = Weapon->GetDefinition()->FireConfig.FireInterval;
+	if (!FMath::IsFinite(Interval) || Interval <= 0.f || GetDisplayAmmo(*Weapon) <= 0)
+	{
+		return;
+	}
+
+	FShooterShotRequest Request;
+	Request.SpecHandle = CurrentSpecHandle;
+	Request.ItemId = Weapon->GetItemId();
+	Request.ActivationKey = CurrentActivationInfo.GetActivationPredictionKey();
+	Request.ShotId = NextShotId++;
+
+	// While requests are in flight, a raw property update has no ShotId watermark.
+	if (PendingShots.IsEmpty() && Weapon->GetMagazineRevision() >= LastSnapshot.MagazineRevision)
+	{
+		LastSnapshot.Ammo = Weapon->GetCurrentMagazineAmmo();
+		LastSnapshot.MagazineRevision = Weapon->GetMagazineRevision();
+	}
+	PendingShots.Add(Request.ShotId);
+	DisplayAmmo = ReconcileMagazine(LastSnapshot, PendingShots);
+	UE_LOG(LogShooterGame, Verbose, TEXT("Predict item=%d spec=%s key=%s shot=%u pending=%d HUD=%d"),
+		Request.ItemId, *Request.SpecHandle.ToString(), *Request.ActivationKey.ToString(), Request.ShotId, PendingShots.Num(), DisplayAmmo);
+	ASC->ServerSubmitShot(Request);
+
+	const uint32 Started = ActivationSerial;
+	if (AShooterWeaponEquipmentActor* Actor = Pawn->GetEquippedWeapon(); IsValid(Actor))
+	{
+		ExecuteFireCue(Pawn, Actor, ASC, Actor->GetMuzzleTransform().GetLocation());
+	}
+	if (IsActive() && ActivationSerial == Started)
+	{
+		QueueNextShot(Interval);
+	}
+}
+
+FShooterShotSnapshot UGA_FireWeapon::ProcessShotRequest(
+	const FShooterShotRequest& Request, const UShooterWeaponInstance& Weapon)
+{
+	// Reliable, ordered on the ASC. The watermark belongs to the grant, not the press.
+	if (Request.ShotId <= LastSnapshot.ProcessedThrough)
+	{
+		return LastSnapshot;
+	}
+
+	const uint32 Started = ActivationSerial;
+	const bool bSamePress = IsActive() && Request.ActivationKey.IsValidKey()
+		&& Request.ActivationKey == CurrentActivationInfo.GetActivationPredictionKey();
+	const EShooterShotResult Result = bSamePress ? ResolveRequestedShot(Request) : EShooterShotResult::Rejected;
+	LastSnapshot.ProcessedThrough = Request.ShotId;
+	LastSnapshot.Ammo = Weapon.GetCurrentMagazineAmmo();
+	LastSnapshot.MagazineRevision = Weapon.GetMagazineRevision();
+	LastSnapshot.Result = Result;
+	UE_LOG(LogShooterGame, Verbose, TEXT("Resolve item=%d spec=%s key=%s shot=%u result=%s ammo=%d revision=%u"),
+		Request.ItemId, *Request.SpecHandle.ToString(), *Request.ActivationKey.ToString(), Request.ShotId,
+		*UEnum::GetValueAsString(Result), LastSnapshot.Ammo, LastSnapshot.MagazineRevision);
+	if (bSamePress && IsActive() && ActivationSerial == Started)
+	{
+		if (Result == EShooterShotResult::Accepted)
+		{
+			APlayerCharacter* Pawn = CastChecked<APlayerCharacter>(GetAvatarActorFromActorInfo());
+			FireHitscanShot(Pawn, Pawn->GetEquippedWeapon(), GetAbilitySystemComponentFromActorInfo(), Weapon.GetDefinition()->FireConfig);
+		}
+		// Jitter may compress consecutive arrivals. Drop an early shot without terminating the hold.
+		if (IsActive() && ActivationSerial == Started && Result != EShooterShotResult::RateLimited
+			&& (Result != EShooterShotResult::Accepted || LastSnapshot.Ammo == 0))
+		{
+			EndAbility(CurrentSpecHandle, CurrentActorInfo, CurrentActivationInfo, true, Result != EShooterShotResult::Accepted);
+		}
+	}
+	return LastSnapshot;
+}
+
+void UGA_FireWeapon::ReceiveShotSnapshot(const FShooterShotRequest& Request, const FShooterShotSnapshot& Snapshot)
+{
+	// Even after release an older press may still have unacknowledged requests.
+	if (Snapshot.ProcessedThrough <= LastSnapshot.ProcessedThrough || !PendingShots.Contains(Request.ShotId))
+	{
+		return;
+	}
+	LastSnapshot = Snapshot;
+	DisplayAmmo = ReconcileMagazine(LastSnapshot, PendingShots);
+
+	UE_LOG(LogShooterGame, Verbose, TEXT("Reconcile item=%d spec=%s through=%u ammo=%d pending=%d HUD=%d active=%d"),
+		Request.ItemId, *Request.SpecHandle.ToString(), Snapshot.ProcessedThrough, Snapshot.Ammo, PendingShots.Num(), DisplayAmmo, IsActive());
+
+	// A delayed rejection may restore ammo after the repeat task already saw a predicted empty magazine.
+	if (Snapshot.Result == EShooterShotResult::RateLimited && !FireDelayTask && IsActive()
+		&& Request.ActivationKey == CurrentActivationInfo.GetActivationPredictionKey()
+		&& DisplayAmmo > 0 && IsCurrentWeapon(CurrentSpecHandle, CurrentActorInfo))
+	{
+		const UShooterWeaponInstance* Weapon = CastChecked<UShooterWeaponInstance>(GetCurrentSourceObject());
+		QueueNextShot(Weapon->GetDefinition()->FireConfig.FireInterval);
+	}
+}
+
+int32 UGA_FireWeapon::GetDisplayAmmo(const UShooterWeaponInstance& Weapon) const
+{
+	if (!PendingShots.IsEmpty() || LastSnapshot.MagazineRevision > Weapon.GetMagazineRevision())
+	{
+		return DisplayAmmo;
+	}
+	return Weapon.GetCurrentMagazineAmmo();
+}
+
+EShooterShotResult UGA_FireWeapon::ResolveRequestedShot(const FShooterShotRequest& Request)
+{
+	APlayerCharacter* Pawn = Cast<APlayerCharacter>(GetAvatarActorFromActorInfo());
+	UShooterWeaponInstance* Weapon = Cast<UShooterWeaponInstance>(GetCurrentSourceObject());
+	if (!Pawn || !Pawn->HasAuthority() || !Weapon)
+	{
+		return EShooterShotResult::Rejected;
+	}
+
+	const uint32 Started = ActivationSerial;
+	const auto CanSubmit = [&]()
+	{
+		return IsActive() && ActivationSerial == Started && Request.SpecHandle == CurrentSpecHandle
+			&& Request.ItemId == Weapon->GetItemId() && GetCurrentSourceObject() == Weapon
+			&& GetAvatarActorFromActorInfo() == Pawn && IsCurrentWeapon(CurrentSpecHandle, CurrentActorInfo)
+			&& !Pawn->GetCombatComponent()->IsReloading();
+	};
+	if (!CanSubmit() || Weapon->GetCurrentMagazineAmmo() <= 0)
+	{
+		return EShooterShotResult::Rejected;
+	}
+
+	// An early repeat can be caused by jitter. A new press cannot bypass the item's deadline.
+	if (Weapon->GetRemainingFireDelay(GetWorld()->GetTimeSeconds()) > 0.0)
+	{
+		return bHasAcceptedShotThisPress ? EShooterShotResult::RateLimited : EShooterShotResult::Rejected;
+	}
+
+	CostGameplayEffectClass = FireCostGameplayEffectClass;
+	CooldownGameplayEffectClass = FireCooldownGameplayEffectClass;
+	const bool bCommitted = CommitAbility(CurrentSpecHandle, CurrentActorInfo, CurrentActivationInfo);
+	// A synchronous GAS callback may have replaced the avatar, grant or activation.
+	if (!bCommitted || !CanSubmit())
+	{
+		return EShooterShotResult::Rejected;
+	}
+
+	UShooterInventoryComponent* Inventory = Pawn->GetInventoryComponent();
+	if (!Inventory || !Inventory->TryCommitShot(*Weapon))
+	{
+		return EShooterShotResult::Rejected;
+	}
+	bHasAcceptedShotThisPress = true;
+	return EShooterShotResult::Accepted;
+}
+
+int32 UGA_FireWeapon::ReconcileMagazine(const FShooterShotSnapshot& Snapshot, TArray<uint32>& Pending)
+{
+	// The server's ammo already accounts for all decisions through the watermark, including rejections.
+	Pending.RemoveAll([&Snapshot](uint32 ShotId)
+	{
+		return ShotId <= Snapshot.ProcessedThrough;
+	});
+	return FMath::Max(0, Snapshot.Ammo - Pending.Num());
 }

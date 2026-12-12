@@ -45,6 +45,11 @@ UShooterWeaponInstance* UShooterInventoryComponent::InitializeLoadout(
 	return WeaponInstances[0];
 }
 
+UShooterWeaponInstance* UShooterInventoryComponent::GetSlotForPawn(const APawn& Pawn, int32 Slot) const
+{
+	return LoadoutPawn == FObjectKey(&Pawn) && WeaponInstances.IsValidIndex(Slot) ? WeaponInstances[Slot].Get() : nullptr;
+}
+
 void UShooterInventoryComponent::AddWeapon(UWeaponDataAsset& Definition)
 {
 	UShooterWeaponInstance* Weapon = NewObject<UShooterWeaponInstance>(this);

@@ -41,7 +41,7 @@ void UGA_Sprint::ActivateAbility(
 	if (CombatOwner == nullptr
 		|| MovementStateComponent == nullptr
 		|| !MovementStateComponent->IsSprintDirectionAllowed()
-		|| (CombatComponent != nullptr && CombatComponent->IsFireInputPressed())
+		|| (CombatComponent != nullptr && CombatComponent->IsFiring())
 		|| SprintSpeedEffectClass == nullptr
 		|| !CommitAbility(Handle, ActorInfo, ActivationInfo))
 	{
@@ -51,7 +51,12 @@ void UGA_Sprint::ActivateAbility(
 
 	if (CombatComponent != nullptr)
 	{
-		CombatComponent->StopAimInput();
+		FGameplayTagContainer Aim(TAG_Ability_Weapon_Aim);
+		ActorInfo->AbilitySystemComponent->CancelAbilities(&Aim);
+		if (!IsActive())
+		{
+			return;
+		}
 	}
 
 	if (ACharacter* AvatarCharacter = Cast<ACharacter>(AvatarObject))
@@ -86,13 +91,12 @@ void UGA_Sprint::EndAbility(
 	bool bReplicateEndAbility,
 	bool bWasCancelled)
 {
-	if (UAbilitySystemComponent* AbilitySystemComponent = GetAbilitySystemComponentFromActorInfo())
+	// GAS retires the client's predicted effect when its key is caught up or rejected.
+	const FActiveGameplayEffectHandle SpeedEffect = ActiveSprintSpeedEffectHandle;
+	ActiveSprintSpeedEffectHandle.Invalidate();
+	if (ActorInfo->IsNetAuthority() && SpeedEffect.IsValid())
 	{
-		if (ActiveSprintSpeedEffectHandle.IsValid())
-		{
-			AbilitySystemComponent->RemoveActiveGameplayEffect(ActiveSprintSpeedEffectHandle);
-			ActiveSprintSpeedEffectHandle.Invalidate();
-		}
+		ActorInfo->AbilitySystemComponent->RemoveActiveGameplayEffect(SpeedEffect);
 	}
 
 	Super::EndAbility(Handle, ActorInfo, ActivationInfo, bReplicateEndAbility, bWasCancelled);

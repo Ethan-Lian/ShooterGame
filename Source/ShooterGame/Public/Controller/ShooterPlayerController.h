@@ -118,6 +118,8 @@ private:
 	// Stops the built-in jump state on the controlled character.
 	void HandleJumpCompleted();
 
+	void HandleWeaponSlot(FKey Key);
+
 	// Starts the combat aim state while the input stays held.
 	void HandleAimStarted();
 

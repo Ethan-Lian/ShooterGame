@@ -2,6 +2,8 @@
 
 #include "Abilities/GameplayAbility.h"
 #include "AbilitySystemComponent.h"
+#include "AbilitySystem/Abilities/GA_FireWeapon.h"
+#include "Components/ShooterCombatComponent.h"
 #include "AbilitySystem/ShooterGameplayTags.h"
 #include "Character/PlayerCharacter.h"
 #include "Components/ShooterInventoryComponent.h"
@@ -33,7 +35,7 @@ void UShooterWeaponEquipmentComponent::GetLifetimeReplicatedProps(TArray<FLifeti
 	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
 	DOREPLIFETIME(UShooterWeaponEquipmentComponent, EquippedWeapon);
 	DOREPLIFETIME_CONDITION(UShooterWeaponEquipmentComponent, EquippedItemId, COND_OwnerOnly);
-	DOREPLIFETIME_CONDITION(UShooterWeaponEquipmentComponent, FireAbilityHandle, COND_OwnerOnly);
+	DOREPLIFETIME_CONDITION(UShooterWeaponEquipmentComponent, WeaponHandles, COND_OwnerOnly);
 }
 
 const UShooterWeaponInstance* UShooterWeaponEquipmentComponent::GetEquippedWeaponInstance() const
@@ -43,20 +45,33 @@ const UShooterWeaponInstance* UShooterWeaponEquipmentComponent::GetEquippedWeapo
 	return Inventory ? Inventory->FindWeaponByItemId(EquippedItemId) : nullptr;
 }
 
-const FGameplayAbilitySpec* UShooterWeaponEquipmentComponent::GetReadyFireSpec(const UAbilitySystemComponent& ASC) const
+bool UShooterWeaponEquipmentComponent::IsCurrentWeaponSpec(
+	const UAbilitySystemComponent& ASC, FGameplayAbilitySpecHandle Handle) const
 {
-	if (!FireAbilityHandle.IsValid() || ASC.GetAvatarActor() != GetOwner())
+	if (ASC.GetAvatarActor() != GetOwner() || !WeaponHandles.Contains(Handle))
 	{
-		return nullptr;
+		return false;
 	}
-
 	const UShooterWeaponInstance* Weapon = GetEquippedWeaponInstance();
-	const FGameplayAbilitySpec* Spec = ASC.FindAbilitySpecFromHandle(FireAbilityHandle, EConsiderPending::None);
-	if (!Weapon || !Weapon->GetDefinition() || !Spec || !Spec->Ability || Spec->SourceObject.Get() != Weapon)
+	const FGameplayAbilitySpec* Spec = ASC.FindAbilitySpecFromHandle(Handle, EConsiderPending::None);
+	return Weapon && Weapon->GetDefinition() && Spec && Spec->Ability && Spec->SourceObject.Get() == Weapon;
+}
+
+int32 UShooterWeaponEquipmentComponent::GetDisplayAmmo(const UShooterWeaponInstance& Weapon) const
+{
+	const UAbilitySystemComponent* ASC = CastChecked<APlayerCharacter>(GetOwner())->GetAbilitySystemComponent();
+	for (FGameplayAbilitySpecHandle Handle : WeaponHandles)
 	{
-		return nullptr;
+		const FGameplayAbilitySpec* Spec = ASC ? ASC->FindAbilitySpecFromHandle(Handle, EConsiderPending::None) : nullptr;
+		if (Spec && Spec->SourceObject.Get() == &Weapon)
+		{
+			if (const UGA_FireWeapon* Fire = Cast<UGA_FireWeapon>(Spec->GetPrimaryInstance()))
+			{
+				return Fire->GetDisplayAmmo(Weapon);
+			}
+		}
 	}
-	return Spec;
+	return Weapon.GetCurrentMagazineAmmo();
 }
 
 void UShooterWeaponEquipmentComponent::RefreshEquipmentForPawnReady()
@@ -67,7 +82,7 @@ void UShooterWeaponEquipmentComponent::RefreshEquipmentForPawnReady()
 		return;
 	}
 
-	if (Pawn->HasAuthority() && EquippedItemId == INDEX_NONE)
+	if (Pawn->HasAuthority() && !bChangingWeapon && !SwitchHandle.IsValid())
 	{
 		AShooterPlayerState* PlayerState = Pawn->GetPlayerState<AShooterPlayerState>();
 		if (PlayerState && PlayerState->GetAbilitySystemComponent()->GetAvatarActor() == Pawn)
@@ -89,29 +104,116 @@ void UShooterWeaponEquipmentComponent::EquipDefaultWeapon(APlayerCharacter& Pawn
 
 	UWeaponDataAsset* Secondary = SecondaryWeaponDefinition ? SecondaryWeaponDefinition.Get() : DefaultWeaponDefinition.Get();
 	UShooterWeaponInstance* Weapon = PlayerState.GetInventoryComponent()->InitializeLoadout(Pawn, *DefaultWeaponDefinition, *Secondary);
-	if (!Weapon || !PlayerState.GetFireAbilityClass())
+	if (!Weapon)
 	{
-		UE_LOG(LogShooterGame, Error, TEXT("Cannot grant Fire for %s."), *Pawn.GetName());
 		return;
 	}
 
+	TGuardValue<bool> Changing(bChangingWeapon, true);
 	UAbilitySystemComponent* ASC = PlayerState.GetAbilitySystemComponent();
-	FGameplayAbilitySpec Spec(PlayerState.GetFireAbilityClass(), 1, INDEX_NONE, Weapon);
-	Spec.GetDynamicSpecSourceTags().AddTag(TAG_Input_Fire);
-
-	// GiveAbility can call back into Pawn teardown before it returns.
-	EquippedItemId = Weapon->GetItemId();
-	FireAbilityHandle = Spec.Handle;
-	const FGameplayAbilitySpecHandle Granted = ASC->GiveAbility(Spec);
-	if (FireAbilityHandle != Spec.Handle)
+	FGameplayAbilitySpec Switch(UGA_SwitchWeapon::StaticClass(), 1, INDEX_NONE, &Pawn);
+	SwitchHandle = Switch.Handle;
+	const FGameplayAbilitySpecHandle Granted = ASC->GiveAbility(Switch);
+	if (SwitchHandle != Switch.Handle)
 	{
 		return;
 	}
 	if (!Granted.IsValid() || !ASC->FindAbilitySpecFromHandle(Granted, EConsiderPending::PendingAdd))
 	{
-		FireAbilityHandle = {};
-		EquippedItemId = INDEX_NONE;
-		UE_LOG(LogShooterGame, Error, TEXT("Failed to grant Fire for %s."), *Pawn.GetName());
+		SwitchHandle = {};
+		UE_LOG(LogShooterGame, Error, TEXT("Failed to grant Switch for %s."), *Pawn.GetName());
+		return;
+	}
+	if (ASC->GetAvatarActor() == &Pawn && !Pawn.IsDead())
+	{
+		BindWeapon(PlayerState, *Weapon);
+	}
+}
+
+void UShooterWeaponEquipmentComponent::BindWeapon(AShooterPlayerState& PlayerState, UShooterWeaponInstance& Weapon)
+{
+	UAbilitySystemComponent* ASC = PlayerState.GetAbilitySystemComponent();
+	EquippedItemId = Weapon.GetItemId();
+	const auto Grant = [&](TSubclassOf<UGameplayAbility> Ability, FGameplayTag Input)
+	{
+		if (!Ability)
+		{
+			return false;
+		}
+		FGameplayAbilitySpec Spec(Ability, 1, INDEX_NONE, &Weapon);
+		Spec.GetDynamicSpecSourceTags().AddTag(Input);
+		WeaponHandles.Add(Spec.Handle);
+		const FGameplayAbilitySpecHandle Granted = ASC->GiveAbility(Spec);
+		return WeaponHandles.Contains(Spec.Handle) && ASC->GetAvatarActor() == GetOwner()
+			&& Granted.IsValid() && ASC->FindAbilitySpecFromHandle(Granted, EConsiderPending::PendingAdd);
+	};
+
+	if (!Grant(PlayerState.GetFireAbilityClass(), TAG_Input_Fire)
+		|| !Grant(UGA_Reload::StaticClass(), TAG_Input_Reload)
+		|| !Grant(UGA_Aim::StaticClass(), TAG_Input_Aim))
+	{
+		if (EquippedItemId == Weapon.GetItemId())
+		{
+			UE_LOG(LogShooterGame, Error, TEXT("Incomplete weapon grants for item %d."), EquippedItemId);
+			RevokeWeapon(ASC);
+		}
+		return;
+	}
+	UE_LOG(LogShooterGame, Log, TEXT("%s equipped item %d Fire=%s"), *GetOwner()->GetName(),
+		EquippedItemId, *WeaponHandles[0].ToString());
+	GetOwner()->ForceNetUpdate();
+}
+
+void UShooterWeaponEquipmentComponent::SwitchToSlot(int32 Slot, FGameplayAbilitySpecHandle RequestHandle)
+{
+	APlayerCharacter* Pawn = CastChecked<APlayerCharacter>(GetOwner());
+	AShooterPlayerState* State = Pawn->GetPlayerState<AShooterPlayerState>();
+	if (!Pawn->HasAuthority() || !State || bChangingWeapon || !SwitchHandle.IsValid() || SwitchHandle != RequestHandle
+		|| State->GetAbilitySystemComponent()->GetAvatarActor() != Pawn || Pawn->GetCombatComponent()->IsWeaponInteractionBlocked())
+	{
+		return;
+	}
+
+	UShooterInventoryComponent* Inventory = State->GetInventoryComponent();
+	UShooterWeaponInstance* Target = Inventory->GetSlotForPawn(*Pawn, Slot);
+	if (!Target || !Target->GetDefinition() || Target->GetItemId() == EquippedItemId || !State->GetFireAbilityClass())
+	{
+		return;
+	}
+
+	TGuardValue<bool> Changing(bChangingWeapon, true);
+	UAbilitySystemComponent* ASC = State->GetAbilitySystemComponent();
+	RevokeWeapon(ASC);
+	if (SwitchHandle != RequestHandle || ASC->GetAvatarActor() != Pawn || Pawn->GetCombatComponent()->IsWeaponInteractionBlocked()
+		|| Inventory->GetSlotForPawn(*Pawn, Slot) != Target)
+	{
+		return;
+	}
+	BindWeapon(*State, *Target);
+	RefreshPresentation();
+}
+
+void UShooterWeaponEquipmentComponent::RevokeWeapon(UAbilitySystemComponent* ASC)
+{
+	const TArray<FGameplayAbilitySpecHandle> OldHandles = MoveTemp(WeaponHandles);
+	AShooterWeaponEquipmentActor* OldWeapon = EquippedWeapon;
+	EquippedItemId = INDEX_NONE;
+	EquippedWeapon = nullptr;
+	if (ASC)
+	{
+		for (const FGameplayAbilitySpecHandle Handle : OldHandles)
+		{
+			const FGameplayAbilitySpec* Spec = ASC->FindAbilitySpecFromHandle(Handle, EConsiderPending::None);
+			if (Spec && Spec->IsActive())
+			{
+				ASC->CancelAbilityHandle(Handle);
+			}
+			ASC->ClearAbility(Handle);
+		}
+	}
+	if (OldWeapon)
+	{
+		OldWeapon->Destroy();
 	}
 }
 
@@ -120,28 +222,22 @@ void UShooterWeaponEquipmentComponent::UninitializeForPawn(AShooterPlayerState* 
 	APlayerCharacter* Pawn = Cast<APlayerCharacter>(GetOwner());
 	if (!Pawn || !Pawn->HasAuthority())
 	{
-		// Clients keep replicated fields intact until the server updates them.
 		ClearLocalEquippedWeaponPresentation(EquippedWeapon);
 		return;
 	}
 
-	const FGameplayAbilitySpecHandle OldHandle = FireAbilityHandle;
-	AShooterWeaponEquipmentActor* OldWeapon = EquippedWeapon;
-	EquippedItemId = INDEX_NONE;
-	FireAbilityHandle = {};
-	EquippedWeapon = nullptr;
-
+	TGuardValue<bool> Changing(bChangingWeapon, true);
+	const FGameplayAbilitySpecHandle OldSwitch = SwitchHandle;
+	SwitchHandle = {};
+	UAbilitySystemComponent* ASC = BoundPlayerState ? BoundPlayerState->GetAbilitySystemComponent() : nullptr;
+	RevokeWeapon(ASC);
 	if (BoundPlayerState)
 	{
-		if (OldHandle.IsValid())
+		if (OldSwitch.IsValid())
 		{
-			BoundPlayerState->GetAbilitySystemComponent()->ClearAbility(OldHandle);
+			ASC->ClearAbility(OldSwitch);
 		}
 		BoundPlayerState->GetInventoryComponent()->ClearLoadoutForPawn(*Pawn);
-	}
-	if (OldWeapon)
-	{
-		OldWeapon->Destroy();
 	}
 }
 
