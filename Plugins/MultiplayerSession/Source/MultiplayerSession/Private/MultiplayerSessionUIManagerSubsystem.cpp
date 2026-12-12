@@ -13,6 +13,10 @@
 void UMultiplayerSessionUIManagerSubsystem::Initialize(FSubsystemCollectionBase& Collection)
 {
 	Super::Initialize(Collection);
+	if (GetGameInstance()->IsDedicatedServerInstance())
+	{
+		return;
+	}
 
 	SessionFlow = Collection.InitializeDependency<UMultiplayerSessionFlowSubsystem>();
 	SessionFlow->OnStateChanged.AddUniqueDynamic(this, &ThisClass::HandleFlowStateChanged);
@@ -37,7 +41,7 @@ void UMultiplayerSessionUIManagerSubsystem::Deinitialize()
 
 void UMultiplayerSessionUIManagerSubsystem::ShowLobbyInvitePanel()
 {
-	if (!SessionFlow || (SessionFlow->GetState() != EMultiplayerSessionFlowState::Lobby && !SessionFlow->CanInviteFriends()))
+	if (!SessionFlow || SessionFlow->GetState() != EMultiplayerSessionFlowState::WaitingForPlayers)
 	{
 		return;
 	}
@@ -155,7 +159,7 @@ void UMultiplayerSessionUIManagerSubsystem::HandleFlowStateChanged(EMultiplayerS
 	{
 		MenuWidget->SetIsEnabled(!SessionFlow->IsBusy());
 	}
-	if (State == EMultiplayerSessionFlowState::Lobby)
+	if (State == EMultiplayerSessionFlowState::WaitingForPlayers)
 	{
 		ShowLobbyInvitePanel();
 	}

@@ -110,14 +110,6 @@ void UShooterSettingsWidget::NativeOnInitialized()
 	Content->AddChildToVerticalBox(QuitButton);
 	QuitButton->OnClicked.AddDynamic(this, &ThisClass::HandleQuitClicked);
 
-	const APlayerController* Controller = GetOwningPlayer();
-	if (Controller != nullptr && Controller->GetNetMode() == NM_ListenServer)
-	{
-		UTextBlock* HostWarning = AddText(LOCTEXT("HostWarning", "你是房主，退出将结束所有人的当前对局。"),
-			12, ShooterHUDStyle::Orange);
-		HostWarning->SetAutoWrapText(true);
-		Content->AddChildToVerticalBox(HostWarning)->SetPadding(FMargin(0.f, 12.f, 0.f, 0.f));
-	}
 	MenuRoot->SetVisibility(ESlateVisibility::Collapsed);
 	SetVisibility(ESlateVisibility::SelfHitTestInvisible);
 }

@@ -15,6 +15,8 @@ public:
 
 	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
 
+	virtual void OnRep_MatchState() override;
+
 	// Called by GameMode on the server.
 	void SetMatchEndServerTime(double NewEndTime);
 

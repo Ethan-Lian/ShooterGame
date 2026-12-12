@@ -3,7 +3,7 @@
 #include "GameFramework/GameSession.h"
 #include "MultiplayerGameSession.generated.h"
 
-// Applies the persistent room admission policy at both PreLogin and final Login.
+// Checks DS admission at both PreLogin and final Login.
 UCLASS()
 class MULTIPLAYERSESSION_API AMultiplayerGameSession : public AGameSession
 {

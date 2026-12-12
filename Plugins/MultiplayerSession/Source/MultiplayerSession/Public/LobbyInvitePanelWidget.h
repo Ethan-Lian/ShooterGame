@@ -28,10 +28,9 @@ protected:
 	UPROPERTY(meta = (BindWidget))
 	TObjectPtr<UPanelWidget> MemberList;
 	UPROPERTY(meta = (BindWidget))
-	TObjectPtr<UPanelWidget> InviteActions;
-	UPROPERTY(meta = (BindWidget))
 	TObjectPtr<UButton> InviteButton;
-	UPROPERTY(meta = (BindWidget))
+	// The existing widget asset contains this button. Only the DS starts a match.
+	UPROPERTY(meta = (BindWidgetOptional))
 	TObjectPtr<UButton> StartButton;
 	UPROPERTY(meta = (BindWidget))
 	TObjectPtr<UButton> LeaveButton;
@@ -45,8 +44,6 @@ protected:
 private:
 	UFUNCTION()
 	void HandleInviteClicked();
-	UFUNCTION()
-	void HandleStartClicked();
 	UFUNCTION()
 	void HandleLeaveClicked();
 	UFUNCTION()

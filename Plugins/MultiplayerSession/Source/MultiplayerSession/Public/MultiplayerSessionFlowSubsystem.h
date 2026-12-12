@@ -20,11 +20,10 @@ enum class EMultiplayerSessionFlowState : uint8
 	CreatingSession,
 	JoiningSession,
 	Traveling,
-	Lobby,
+	WaitingForPlayers,
 	InGame,
 	Leaving,
 	CleanupFailed,
-	StartingGame,
 	Recovering
 };
 
@@ -43,10 +42,7 @@ public:
 	// Return values describe admission, not eventual completion. Observe OnStateChanged for results.
 	// Zero capacity uses the configured GameSession.MaxPlayers; explicit values must fit that limit.
 	UFUNCTION(BlueprintCallable, Category = "Multiplayer Sessions|Flow")
-	bool HostGame(int32 NumPublicConnections = 0, FString MatchType = TEXT("FreeForAll"), FString LobbyMapPath = TEXT(""));
-
-	UFUNCTION(BlueprintCallable, Category = "Multiplayer Sessions|Flow")
-	bool StartHostedGame();
+	bool JoinGame(int32 NumPublicConnections = 0, FString MatchType = TEXT("FreeForAll"));
 
 	UFUNCTION(BlueprintCallable, Category = "Multiplayer Sessions|Flow")
 	bool InviteFriends();
@@ -71,19 +67,16 @@ public:
 	bool CanInviteFriends() const;
 
 	UFUNCTION(BlueprintPure, Category = "Multiplayer Sessions|Flow")
-	bool CanStartHostedGame() const;
-
-	UFUNCTION(BlueprintPure, Category = "Multiplayer Sessions|Flow")
 	int32 GetSessionCapacity() const;
 
-	// Server-local policy retained across gameplay travel and round restarts.
-	bool IsAcceptingNewPlayers() const { return !bDeinitializing && bAcceptingNewPlayers; }
+	// Called when the server's replicated match phase changes.
+	void HandleMatchStateChanged();
 
 	UPROPERTY(BlueprintAssignable, Category = "Multiplayer Sessions|Flow")
 	FOnMultiplayerSessionFlowStateChanged OnStateChanged;
 
 private:
-	enum class ETravelDestination : uint8 { Lobby, Session, Game, Menu };
+	enum class ETravelDestination : uint8 { Server, Menu };
 	enum class EAfterLeave : uint8 { Menu, Quit };
 
 	struct FTravelRequest
@@ -99,9 +92,9 @@ private:
 	};
 
 	void HandleCreateSessionComplete(bool bWasSuccessful);
-	void HandleJoinSessionComplete(EOnJoinSessionCompleteResult::Type Result, const FString& Address);
+	void HandleJoinSessionComplete(EOnJoinSessionCompleteResult::Type Result);
+	bool ConnectToServer();
 	void HandleDestroySessionComplete(bool bWasSuccessful);
-	void HandleSessionJoiningClosed(bool bWasSuccessful);
 	void HandleInviteAccepted(bool bWasSuccessful, const FOnlineSessionSearchResult& InviteResult);
 	void HandlePostLoadMap(UWorld* LoadedWorld);
 	void BindLocalPlayerControllerChanged();
@@ -109,6 +102,7 @@ private:
 	void HandleNetworkFailure(UWorld* World, UNetDriver* NetDriver, ENetworkFailure::Type FailureType, const FString& Error);
 	void HandleTravelFailure(UWorld* World, ETravelFailure::Type FailureType, const FString& Error);
 	bool TickWorldReady(float DeltaTime);
+	void RefreshMatchState();
 	bool TickRecovery(float DeltaTime);
 	bool IsFailureForThisGameInstance(UWorld* World, UNetDriver* NetDriver) const;
 	bool BeginJoinSession(const FOnlineSessionSearchResult& InviteResult);
@@ -133,7 +127,7 @@ private:
 	EMultiplayerSessionFlowState State = EMultiplayerSessionFlowState::Idle;
 	FText LastError;
 	uint64 StateRevision = 0;
-	// Present only while creating, starting, or traveling; joining has no map until OSS resolves it.
+	// Present only during client travel to the server or the local menu.
 	TOptional<FTravelRequest> PendingTravel;
 	// Present only while leaving or traveling back to the menu.
 	TOptional<FLeaveContext> LeaveContext;
@@ -146,6 +140,5 @@ private:
 	FDelegateHandle WorldInitializedActorsHandle;
 	FDelegateHandle NetworkFailureHandle;
 	FDelegateHandle TravelFailureHandle;
-	bool bAcceptingNewPlayers = true;
 	bool bDeinitializing = false;
 };

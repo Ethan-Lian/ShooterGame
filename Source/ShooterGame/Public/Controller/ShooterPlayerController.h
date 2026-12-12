@@ -44,7 +44,7 @@ public:
 	// Stops held actions through their ordinary release paths before a local menu opens.
 	void ClearHeldGameplayInput();
 
-	// Called by the server on the attacker; also executes once for the listen host.
+	// Sent by the server to the attacking client.
 	UFUNCTION(Client, Reliable)
 	void ClientConfirmKill(const FString& VictimName);
 

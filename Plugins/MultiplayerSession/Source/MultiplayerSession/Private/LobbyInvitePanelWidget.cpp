@@ -23,9 +23,12 @@ void ULobbyInvitePanelWidget::NativeConstruct()
 	Super::NativeConstruct();
 	Flow = GetGameInstance()->GetSubsystem<UMultiplayerSessionFlowSubsystem>();
 	SetIsFocusable(true);
-	SetDesiredFocusWidget(GetWorld()->GetNetMode() == NM_ListenServer ? StartButton.Get() : LeaveButton.Get());
+	SetDesiredFocusWidget(InviteButton);
 	InviteButton->OnClicked.AddUniqueDynamic(this, &ThisClass::HandleInviteClicked);
-	StartButton->OnClicked.AddUniqueDynamic(this, &ThisClass::HandleStartClicked);
+	if (StartButton)
+	{
+		StartButton->SetVisibility(ESlateVisibility::Collapsed);
+	}
 	LeaveButton->OnClicked.AddUniqueDynamic(this, &ThisClass::HandleLeaveClicked);
 	Flow->OnStateChanged.AddUniqueDynamic(this, &ThisClass::HandleFlowStateChanged);
 	RefreshMembers();
@@ -42,7 +45,6 @@ void ULobbyInvitePanelWidget::NativeDestruct()
 		World->GetTimerManager().ClearTimer(MemberRefreshTimer);
 	}
 	InviteButton->OnClicked.RemoveDynamic(this, &ThisClass::HandleInviteClicked);
-	StartButton->OnClicked.RemoveDynamic(this, &ThisClass::HandleStartClicked);
 	LeaveButton->OnClicked.RemoveDynamic(this, &ThisClass::HandleLeaveClicked);
 	Flow->OnStateChanged.RemoveDynamic(this, &ThisClass::HandleFlowStateChanged);
 	CachedMembers.Reset();
@@ -58,11 +60,6 @@ void ULobbyInvitePanelWidget::HandleInviteClicked()
 	{
 		StatusText->SetText(LOCTEXT("InviteUnavailable", "无法打开 Steam 邀请面板，请确认 Steam 与游戏内覆盖已启用。"));
 	}
-}
-
-void ULobbyInvitePanelWidget::HandleStartClicked()
-{
-	Flow->StartHostedGame();
 }
 
 void ULobbyInvitePanelWidget::HandleLeaveClicked()
@@ -135,10 +132,8 @@ void ULobbyInvitePanelWidget::AddMemberSeat(const APlayerState* Player)
 	if (Player)
 	{
 		const bool bIsLocalPlayer = Player == CachedLocalPlayer.Get();
-		const bool bLocalHost = bIsLocalPlayer && GetWorld()->GetNetMode() == NM_ListenServer;
 		UTextBlock* StateText = WidgetTree->ConstructWidget<UTextBlock>();
-		StateText->SetText(bLocalHost ? LOCTEXT("LocalHost", "房主 · 你")
-			: bIsLocalPlayer ? LOCTEXT("LocalMember", "你") : LOCTEXT("MemberJoined", "已加入"));
+		StateText->SetText(bIsLocalPlayer ? LOCTEXT("LocalMember", "你") : LOCTEXT("MemberJoined", "已加入"));
 		StateText->SetFont(FCoreStyle::GetDefaultFontStyle(TEXT("Regular"), 15));
 		StateText->SetColorAndOpacity(FSlateColor(bIsLocalPlayer
 			? FLinearColor(0.12f, 0.88f, 0.82f) : FLinearColor(0.45f, 0.56f, 0.62f)));
@@ -155,25 +150,16 @@ void ULobbyInvitePanelWidget::AddMemberSeat(const APlayerState* Player)
 
 void ULobbyInvitePanelWidget::HandleFlowStateChanged(EMultiplayerSessionFlowState State, FText Error)
 {
-	const bool bHost = GetWorld()->GetNetMode() == NM_ListenServer;
-	RoomStatusText->SetText(State == EMultiplayerSessionFlowState::StartingGame
-		? LOCTEXT("StartingGame", "正在准备开始游戏…")
-		: State == EMultiplayerSessionFlowState::Leaving ? LOCTEXT("Leaving", "正在离开房间…")
-		: Flow->IsBusy() ? LOCTEXT("Connecting", "正在连接，请稍候…")
-		: bHost ? FText::GetEmpty()
-		: LOCTEXT("WaitForHost", "已加入房间 · 等待房主开始"));
+	RoomStatusText->SetText(State == EMultiplayerSessionFlowState::Leaving
+		? LOCTEXT("Leaving", "正在离开服务器…")
+		: LOCTEXT("WaitingForPlayers", "已连接专服 · 等待玩家加入后自动开局"));
 	StatusText->SetText(Error);
 	UpdateActions();
 }
 
 void ULobbyInvitePanelWidget::UpdateActions()
 {
-	const bool bHost = GetWorld()->GetNetMode() == NM_ListenServer;
-	const bool bCanInvite = Flow->CanInviteFriends();
-	InviteActions->SetVisibility(bHost ? ESlateVisibility::SelfHitTestInvisible : ESlateVisibility::Collapsed);
-	InviteButton->SetIsEnabled(bCanInvite);
-	StartButton->SetVisibility(bHost ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
-	StartButton->SetIsEnabled(Flow->CanStartHostedGame());
+	InviteButton->SetIsEnabled(Flow->CanInviteFriends());
 	LeaveButton->SetIsEnabled(!Flow->IsBusy());
 }
 

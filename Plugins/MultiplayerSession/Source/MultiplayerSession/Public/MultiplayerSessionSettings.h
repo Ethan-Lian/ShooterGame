@@ -19,7 +19,7 @@ public:
 	TSoftObjectPtr<UWorld> MenuMap;
 
 	UPROPERTY(Config, EditAnywhere, Category = "Travel")
-	TSoftObjectPtr<UWorld> LobbyMap;
+	FString DedicatedServerAddress;
 
 	UPROPERTY(Config, EditAnywhere, Category = "Travel")
 	TSoftObjectPtr<UWorld> GameplayMap;

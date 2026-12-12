@@ -11,7 +11,7 @@ public class MultiplayerSession : ModuleRules
 		});
 		PrivateDependencyModuleNames.AddRange(new[]
 		{
-			"OnlineBase", "OnlineSubsystemUtils", "Slate", "SlateCore"
+			"Networking", "OnlineBase", "OnlineSubsystemUtils", "Slate", "SlateCore"
 		});
 	}
 }

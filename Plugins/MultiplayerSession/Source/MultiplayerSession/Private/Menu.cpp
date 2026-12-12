@@ -9,9 +9,9 @@
 void UMenu::MenuSetup(int32 NumberOfPublicConnections, FString TypeOfMatch, FString Path)
 {
 	bIsTearingDown = false;
+	HostButtonLabel->SetText(LOCTEXT("JoinServer", "连接专服"));
 	NumPublicConnections = NumberOfPublicConnections;
 	MatchType = TypeOfMatch;
-	LobbyPath = Path;
 	
 	if (UMultiplayerSessionUIManagerSubsystem* UIManagerSubsystem = GetUIManagerSubsystem())
 	{
@@ -61,7 +61,7 @@ bool UMenu::Initialize()
 
 	if (HostButton)
 	{
-		HostButton->OnClicked.AddUniqueDynamic(this, &ThisClass::HostButtonClicked);
+		HostButton->OnClicked.AddUniqueDynamic(this, &ThisClass::JoinButtonClicked);
 		SetDesiredFocusWidget(HostButton);
 	}
 	if (RetryButton)
@@ -82,11 +82,11 @@ void UMenu::NativeDestruct()
 	Super::NativeDestruct();
 }
 
-void UMenu::HostButtonClicked()
+void UMenu::JoinButtonClicked()
 {
 	if (SessionFlow)
 	{
-		SessionFlow->HostGame(NumPublicConnections, MatchType, LobbyPath);
+		SessionFlow->JoinGame(NumPublicConnections, MatchType);
 	}
 }
 
@@ -105,10 +105,10 @@ void UMenu::HandleFlowStateChanged(EMultiplayerSessionFlowState State, FText Err
 			Message = FText::GetEmpty();
 			break;
 		case EMultiplayerSessionFlowState::CreatingSession:
-			Message = LOCTEXT("Creating", "正在创建房间…");
+			Message = LOCTEXT("Creating", "正在创建 Steam 邀请会话…");
 			break;
 		case EMultiplayerSessionFlowState::JoiningSession:
-			Message = LOCTEXT("Joining", "正在连接好友的房间…");
+			Message = LOCTEXT("Joining", "正在加入好友的 Steam 会话…");
 			break;
 		case EMultiplayerSessionFlowState::Traveling:
 			Message = LOCTEXT("Traveling", "正在加载，请稍候…");

@@ -3,6 +3,8 @@
 
 #include "GameState/ShooterGameState.h"
 
+#include "Engine/GameInstance.h"
+#include "MultiplayerSessionFlowSubsystem.h"
 #include "Net/UnrealNetwork.h"
 
 void AShooterGameState::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
@@ -11,6 +13,15 @@ void AShooterGameState::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& Ou
 	DOREPLIFETIME(AShooterGameState, MatchEndServerTime);
 	DOREPLIFETIME(AShooterGameState, ControlPointState);
 	DOREPLIFETIME(AShooterGameState, MatchResults);
+}
+
+void AShooterGameState::OnRep_MatchState()
+{
+	Super::OnRep_MatchState();
+	if (GetNetMode() == NM_Client)
+	{
+		GetGameInstance()->GetSubsystem<UMultiplayerSessionFlowSubsystem>()->HandleMatchStateChanged();
+	}
 }
 
 void AShooterGameState::SetMatchEndServerTime(double NewEndTime)
