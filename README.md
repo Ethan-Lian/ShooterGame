@@ -1,48 +1,64 @@
 # ShooterGame
 
-UE5.8 多人第三人称射击项目，围绕 GAS、服务端权威和清晰的 Pawn 生命周期构建。
+基于 Unreal Engine 5.9 开发的多人第三人称射击项目，聚焦 **服务端权威战斗、GAS 状态管理及 Pawn 生命周期一致性**。
 
-当前收敛为一张测试地图、可配置人数的 Listen Server 房间、一把固定 Hitscan 武器。玩法精简已完成，2026-10-05 开发者确认双人回归通过，覆盖双方持枪、双向伤害/击杀、连续重生后的移动/瞄准/开火/血量恢复，以及死亡不掉落、无重复武器或残留表现。下一步理解保留的核心链路，再实现射击预测与弱网性能优化。Steam 好友加入入口保留；真实 Steam 好友联机、完整 Travel、多客户端观察与弱网仍待独立验证。Git 保管代码、配置和重要文档，游戏资源与重启计划由本地单独保管。当前实现见 [架构文档](docs/arch/architecture.md)，生命周期与验证记录见 [Pawn Lifecycle](docs/systems/pawn-lifecycle.md)。
+比赛运行在 Dedicated Server 上，当前配置支持 2–4 人。玩家按独占据点的时间得分，服务器负责命中判定、重生、结算和自动换局。
 
-## Overview
-
-ShooterGame 是一个个人开发的多人射击项目。当前玩法包含移动、瞄准、冲刺、固定 Hitscan 武器、伤害、死亡和重生。拾取、切换、丢弃、掉落表现和 Projectile 已移除；Inventory 仅保留固定武器条目及必要复制链路。
-
-项目重点不是堆叠功能，而是理解并落实 UE5 多人 Gameplay 的关键边界：
-
-- `PlayerState` 保存跨 Pawn 生命周期存在的玩家状态。
-- `Character` 代表当前身体和 ASC Avatar。
-- Gameplay Components 分担战斗、移动、装备、Pawn 生命周期和本地第一人称表现。
-- GAS 负责能力、属性、状态 Tag、伤害和 GameplayCue。
-- 服务器裁决开火、弹药、换弹、伤害、死亡和重生；客户端不预测射击。
-
-## Features
-
-- 第三人称移动：移动、跳跃、蹲伏、瞄准、冲刺
-- 武器循环：服务器出生授予固定武器，死亡清理，重生重新授予
-- 战斗路径：服务器权威 Hitscan，弹匣弹药真实扣除、按武器规则换弹，备弹无限；射击预测尚未实现
-- 视角表现：本地拥有者看到第一人称双臂与武器，其他玩家看到第三人称身体和世界武器；GameplayCue 确认后播放本地开火反馈
-- GAS：Ability、Effect、Attribute、GameplayTag、GameplayCue
-- 生命周期：Possession、UnPossession、死亡、Pawn 销毁与重生
-- 多人会话：Steam Session、Lobby、Invite、Travel 原型插件
-
-## Architecture
+### 架构总览
 
 ```mermaid
 flowchart LR
-    INPUT["Enhanced Input"] --> PC["PlayerController<br/>local input routing"]
-    PS["PlayerState<br/>long-lived state"] --> ASC["ASC + Attributes"]
-    PS --> INV["Inventory<br/>single fixed weapon entry"]
-    PC --> PAWN["PlayerCharacter<br/>current Avatar"]
-    PAWN --> EXT["PawnExtension<br/>lifecycle coordination"]
-    PAWN --> COMP["Combat / Movement / Equipment"]
-    PAWN --> FP["FirstPersonPresentation<br/>local view feedback"]
-    EXT --> READY["GameplayReady state"]
-    READY --> PC
-    COMP --> ASC
-    COMP --> INV
-    ASC --> GAS["Abilities / Effects / Cues"]
-    GAS --> MSG["Death Message"]
-    MSG --> GM["GameMode<br/>respawn authority"]
-    SESSION["MultiplayerSession Plugin"] --> PC
+    A[玩家 A] <-->|好友邀请| S[Steam Lobby]
+    B[玩家 B] <-->|接受邀请| S
+    A -->|IP 直连| D[Dedicated Server]
+    B -->|IP 直连| D
+    D --> M[GameMode · 准入与比赛规则]
+    D --> P[PlayerState · ASC 与 Inventory]
+    D --> G[GameState · 同步比赛进度]
 ```
+
+### 核心实现
+
+**1. 多人 Pawn 生命周期**
+
+围绕 PlayerState、Character 和 AbilitySystemComponent 的职责边界，处理 Pawn 创建、Possession、死亡、销毁与重新生成过程中的状态初始化和清理。
+
+PlayerState 持有 ASC、属性与 Inventory，Character 作为当前 Avatar，PawnExtension 统一协调绑定与解绑，保证重生和地图切换后的状态一致性。
+
+**2. 服务端权威战斗**
+
+实现服务器裁决的 Hitscan 射击链路，由服务器处理开火、弹药消耗、换弹、命中伤害与死亡。客户端通过复制状态及 GameplayCue 获取相应表现。
+
+基于 GAS 组织射击、疾跑与死亡能力，通过 GameplayEffect、AttributeSet 和 GameplayTag 管理伤害、属性及角色状态。WeaponInstance 保存弹量并仅向拥有者复制，武器外观对其他相关客户端可见。
+
+**3. 多人会话**
+
+Steam Lobby 负责好友邀请。创建者与受邀者分别直连同一台预先启动的专服。服务器决定谁能加入、何时开局。跨机器联机前需配置[专服地址](docs/systems/multiplayer-session.md)。
+
+**4. 据点争夺与比赛流程**
+
+以据点独占时间累积个人积分，多人争夺时暂停计分，计时与积分由服务器统一裁决。支持比赛倒计时、死亡重生、积分排名与胜负结算。
+
+比赛结束后停止战斗与移动。结算 10 秒后，服务器自动请求通过 Seamless Travel 重开当前地图。
+
+**5. 移动与战斗表现**
+
+支持移动、跳跃、蹲伏、疾跑、开镜瞄准与跳板发射。本地使用第一人称双臂与武器表现，其他玩家看到第三人称角色动画和武器。
+
+包含镜头后坐力、枪身回弹、换弹动画、枪口与弹着效果，以及命中、击杀和受伤反馈。
+
+**6. HUD 与游戏设置**
+
+HUD 展示血量、弹药、准星、据点状态、比赛剩余时间及结算结果。对局内可通过 Esc 打开设置，实时调整并保存鼠标灵敏度，或清理会话后退出游戏。
+
+### 项目资源
+
+项目使用 Unreal Engine 5.9。游戏资源和地图没有放入 Git 仓库；仅有仓库中的代码与配置无法还原完整项目，需要另行准备这些资源。
+
+### 项目文档
+
+- [架构总览](docs/arch/architecture.md)
+- [Pawn 生命周期](docs/systems/pawn-lifecycle.md)
+- [武器与战斗](docs/systems/weapon-combat.md)
+- [联机流程](docs/systems/multiplayer-session.md)
+- [比赛生命周期](docs/systems/match-lifecycle.md) · [据点计分](docs/systems/control-point-scoring.md)
