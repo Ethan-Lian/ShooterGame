@@ -10,7 +10,7 @@ class APawn;
 class AShooterWeaponEquipmentActor;
 class UAbilityTask_WaitDelay;
 class UAbilitySystemComponent;
-class UGameplayEffect;
+class UShooterAbilitySystemComponent;
 struct FWeaponFireConfig;
 
 UCLASS()
@@ -40,12 +40,16 @@ public:
 		bool bReplicateEndAbility,
 		bool bWasCancelled) override;
 
-	FShooterShotSnapshot ProcessShotRequest(const FShooterShotRequest& Request, const UShooterWeaponInstance& Weapon);
+	void ProcessShotRequest(const FShooterShotRequest& Request, const UShooterWeaponInstance& Weapon,
+		UShooterAbilitySystemComponent& ASC);
 	void ReceiveShotSnapshot(const FShooterShotRequest& Request, const FShooterShotSnapshot& Snapshot);
 	int32 GetDisplayAmmo(const UShooterWeaponInstance& Weapon) const;
 
 private:
 	void PredictShot();
+	void FinishDeferredShot();
+	void ResolveAndReply(const FShooterShotRequest& Request, const UShooterWeaponInstance& Weapon,
+		UShooterAbilitySystemComponent& ASC);
 	EShooterShotResult ResolveRequestedShot(const FShooterShotRequest& Request);
 	static int32 ReconcileMagazine(const FShooterShotSnapshot& Snapshot, TArray<uint32>& Pending);
 
@@ -58,6 +62,10 @@ private:
 	// InstancedPerActor may end and reactivate during a synchronous GAS callback.
 	uint32 ActivationSerial = 0;
 	bool bHasAcceptedShotThisPress = false;
+
+	// Server only. A single received repeat can wait for its item's deadline.
+	TOptional<FShooterShotRequest> DeferredShot;
+	FTimerHandle DeferredShotTimer;
 
 	// Starts the next delay task for automatic fire.
 	void QueueNextShot(float FireInterval);
@@ -79,14 +87,6 @@ private:
 	// Continues automatic fire using the current weapon config.
 	UFUNCTION()
 	void HandleRepeatedFire();
-
-	// Optional cost GE consumed once for every shot.
-	UPROPERTY(EditDefaultsOnly, Category = "Weapon|Cost")
-	TSubclassOf<UGameplayEffect> FireCostGameplayEffectClass;
-
-	// Optional cooldown GE applied once for every shot.
-	UPROPERTY(EditDefaultsOnly, Category = "Weapon|Cooldown")
-	TSubclassOf<UGameplayEffect> FireCooldownGameplayEffectClass;
 
 	UPROPERTY(Transient)
 	TObjectPtr<UAbilityTask_WaitDelay> FireDelayTask;

@@ -18,7 +18,7 @@ public:
 	void InitializePresentation();
 	void RefreshPresentation();
 	void SetLookInput(const FVector2D& InputValue);
-	void PlayConfirmedFire();
+	void PlayLocalFire();
 	void StopReloadPresentation();
 
 	USkeletalMeshComponent* GetFirstPersonWeapon() const;

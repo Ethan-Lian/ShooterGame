@@ -11,6 +11,7 @@
 #include "Components/ShooterFirstPersonPresentationComponent.h"
 #include "Components/ShooterMovementStateComponent.h"
 #include "Components/ShooterPawnExtensionComponent.h"
+#include "Components/ShooterWeaponEquipmentComponent.h"
 #include "GameFramework/Character.h"
 #include "HUD/ShooterHUD.h"
 #include "Input/ShooterInputConfig.h"
@@ -24,6 +25,55 @@
 #include "Camera/PlayerCameraManager.h"
 #include "GameState/ShooterGameState.h"
 #include "TimerManager.h"
+
+#if WITH_EDITOR
+#include "Containers/Ticker.h"
+#include "Engine/Engine.h"
+#include "Engine/World.h"
+
+namespace
+{
+	bool IsPIEServerTravelling()
+	{
+		for (const FWorldContext& Context : GEngine->GetWorldContexts())
+		{
+			if (Context.WorldType == EWorldType::PIE && Context.RunAsDedicated && Context.World())
+			{
+				return Context.World()->IsInSeamlessTravel();
+			}
+		}
+		return false;
+	}
+}
+
+void AShooterPlayerController::NotifyLoadedWorld(FName WorldPackageName, bool bFinalDest)
+{
+	Super::NotifyLoadedWorld(WorldPackageName, bFinalDest);
+	UWorld* World = GetWorld();
+	if (bFinalDest || World->WorldType != EWorldType::PIE || !IsPIEServerTravelling())
+	{
+		return;
+	}
+
+	// UE 5.9 validates visibility even during travel. The server's PIE sublevel names
+	// have no files on disk, so wait for its streaming list before loading ours.
+	World->SetSeamlessTravelMidpointPause(true);
+	UE_LOG(LogShooterGame, Verbose, TEXT("PIE waiting at %s for dedicated server"), *World->GetName());
+	FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateWeakLambda(World, [World](float)
+	{
+		if (!World->IsInSeamlessTravel())
+		{
+			return false;
+		}
+		if (IsPIEServerTravelling())
+		{
+			return true;
+		}
+		World->SetSeamlessTravelMidpointPause(false);
+		return false;
+	}));
+}
+#endif
 
 AShooterPlayerController::AShooterPlayerController()
 {
@@ -205,10 +255,18 @@ void AShooterPlayerController::ClientConfirmKill_Implementation(const FString& V
 	}
 }
 
-void AShooterPlayerController::ClientConfirmHit_Implementation()
+void AShooterPlayerController::ClientConfirmHit_Implementation(FGameplayAbilitySpecHandle FireHandle)
 {
+	const APlayerCharacter* Shooter = GetPlayerCharacter();
+	const UAbilitySystemComponent* ASC = GetControlledAbilitySystemComponent();
+	if (!Shooter || !ASC || Shooter->IsDead()
+		|| !Shooter->GetWeaponEquipmentComponent()->IsCurrentWeaponSpec(*ASC, FireHandle))
+	{
+		return;
+	}
 	if (AShooterHUD* HUD = GetHUD<AShooterHUD>())
 	{
+		UE_LOG(LogShooterGame, Verbose, TEXT("Hit marker spec=%s"), *FireHandle.ToString());
 		HUD->NotifyConfirmedHit();
 	}
 }
@@ -409,6 +467,7 @@ void AShooterPlayerController::HandleAbilityInputPressed(FGameplayTag InputTag)
 	}
 	if (InputTag == TAG_Input_Fire || InputTag == TAG_Input_Aim)
 	{
+		UE_LOG(LogShooterGame, Verbose, TEXT("Pressed %s pawn=%s"), *InputTag.ToString(), *GetNameSafe(GetPawn()));
 		if (UShooterMovementStateComponent* Movement = GetControlledMovementStateComponent())
 		{
 			Movement->StopSprintInput();

@@ -27,9 +27,11 @@ PlayerState 持有 ASC、属性与 Inventory，Character 作为当前 Avatar，P
 
 **2. 服务端权威战斗**
 
-实现服务器裁决的 Hitscan 射击链路，由服务器处理开火、弹药消耗、换弹、命中伤害与死亡。客户端通过复制状态及 GameplayCue 获取相应表现。
+每次按住激活一次 Fire Ability。拥有者逐发预测枪口表现和弹量显示，服务器逐发校验装备、比赛状态和射速，再扣弹、执行 Hitscan 并结算伤害。客户端按 ShotId 和权威快照纠正显示。
 
-基于 GAS 组织射击、疾跑与死亡能力，通过 GameplayEffect、AttributeSet 和 GameplayTag 管理伤害、属性及角色状态。WeaponInstance 保存弹量并仅向拥有者复制，武器外观对其他相关客户端可见。
+同一条命有两个独立的 WeaponInstance。切回原槽保留弹量和射速期限，重新授予开火、瞄准和换弹能力。实例只向拥有者复制，其他玩家可见装备外观、瞄准姿态和换弹动画。
+
+[双端验证与面试演示](docs/systems/combat-validation.md)记录了 UE 5.9 单进程 Dedicated PIE 下的限速、预测纠正和换局数据。当前服务端按处理请求时的视点判定命中，未实现延迟补偿。
 
 **3. 多人会话**
 

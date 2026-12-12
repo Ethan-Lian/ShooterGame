@@ -12,6 +12,12 @@
 
 [GameMode 默认值](../../Source/ShooterGame/Public/GameMode/ShooterGameMode.h)为每局 180 秒、[重生](pawn-lifecycle.md)延迟 3 秒。蓝图可覆盖这两个值。
 
+## 单进程 PIE 换局
+
+在 UE 5.9 中开启 `net.AllowPIESeamlessTravel 1` 后，客户端可能先于专服载入目标地图。引擎的 `UNetConnection::UpdateLevelVisibility` 在旅行中缓存可见性消息，同时执行当前世界的校验。过渡地图可能还没有目标子关卡，带 `UEDPIE_0_` 前缀的临时包也没有同名磁盘文件，因而可能触发 `MissingLevelPackage`。
+
+[PlayerController](../../Source/ShooterGame/Private/Controller/ShooterPlayerController.cpp) 在 `NotifyLoadedWorld` 的中途通知中检查同进程的 PIE 专服。若专服仍在换图，客户端通过 `SetSeamlessTravelMidpointPause` 停在过渡地图，等专服完成旅行后继续。等待随过渡世界失效而结束。该逻辑仅编入编辑器，保留引擎包校验。分进程和打包环境没有这项同步。
+
 ## 客户端显示
 
 - 倒计时取服务器截止时间减服务器当前时间，最低为零。比赛结束由服务器决定。

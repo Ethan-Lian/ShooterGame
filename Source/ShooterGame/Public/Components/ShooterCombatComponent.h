@@ -32,7 +32,7 @@ class SHOOTERGAME_API UShooterCombatComponent : public UActorComponent
 public:
 	UShooterCombatComponent();
 
-	// Replicates combat stance state used by remote animation and gameplay.
+	// Replicates the reload timeline for local and remote animation.
 	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
 
 	UFUNCTION(BlueprintPure, Category = "Shooter|Combat")

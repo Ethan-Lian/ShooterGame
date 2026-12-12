@@ -125,7 +125,7 @@ USkeletalMeshComponent* UShooterFirstPersonPresentationComponent::GetFirstPerson
 	return Pawn != nullptr ? Pawn->FirstPersonWeapon : nullptr;
 }
 
-void UShooterFirstPersonPresentationComponent::PlayConfirmedFire()
+void UShooterFirstPersonPresentationComponent::PlayLocalFire()
 {
 	APlayerCharacter* Pawn = Cast<APlayerCharacter>(GetOwner());
 	if (Pawn == nullptr || !Pawn->IsLocallyControlled() || Pawn->bDeathHandled)

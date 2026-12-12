@@ -35,7 +35,7 @@ bool UShooterGameplayCueNotify_WeaponFire::OnExecute_Implementation(AActor* MyTa
 
 	if (UShooterFirstPersonPresentationComponent* Presentation = Shooter->GetFirstPersonPresentationComponent())
 	{
-		Presentation->PlayConfirmedFire();
+		Presentation->PlayLocalFire();
 	}
 	const FWeaponFireConfig& FireConfig = Weapon->GetWeaponDefinition()->FireConfig;
 	if (FireConfig.MuzzleSocketName.IsNone() || !WeaponMesh->DoesSocketExist(FireConfig.MuzzleSocketName))
@@ -111,6 +111,8 @@ bool UShooterGameplayCueNotify_WeaponFire::OnExecute_Implementation(AActor* MyTa
 		UE_LOG(LogShooterGame, Warning, TEXT("WeaponFire GameplayCue executed but weapon %s has no muzzle flash or fire sound configured."), *GetNameSafe(Weapon));
 	}
 
+	UE_LOG(LogShooterGame, Verbose, TEXT("Muzzle pawn=%s local=%d firstPerson=%d"),
+		*Shooter->GetName(), Shooter->IsLocallyControlled(), bFirstPersonCue);
 	return bSpawnedCueEffect;
 }
 

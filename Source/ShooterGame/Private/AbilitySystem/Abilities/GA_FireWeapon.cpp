@@ -12,6 +12,7 @@
 #include "Weapon/WeaponDataAsset.h"
 #include "ShooterGame.h"
 #include "Engine/World.h"
+#include "TimerManager.h"
 #include "Components/ShooterCombatComponent.h"
 #include "Components/ShooterInventoryComponent.h"
 #include "Character/PlayerCharacter.h"
@@ -51,6 +52,7 @@ namespace
 		APawn& ShooterPawn,
 		AShooterWeaponEquipmentActor* WeaponActor,
 		UAbilitySystemComponent& SourceASC,
+		FGameplayAbilitySpecHandle FireHandle,
 		const FWeaponFireConfig& FireConfig,
 		const FHitResult& Hit)
 	{
@@ -96,15 +98,18 @@ namespace
 		Spec.Data->SetSetByCallerMagnitude(TAG_Data_Damage, FireConfig.BaseDamage);
 
 		// Damage can synchronously trigger death. Capture both before applying it.
-		const bool bTargetWasAlive = TargetASC->GetNumericAttribute(UCombatAttributeSet::GetHealthAttribute()) > 0.f;
+		const float HealthBefore = TargetASC->GetNumericAttribute(UCombatAttributeSet::GetHealthAttribute());
 		const TWeakObjectPtr<AShooterPlayerController> AttackerController =
 			Cast<AShooterPlayerController>(ShooterPawn.GetController());
 
 		const FActiveGameplayEffectHandle Applied = SourceASC.ApplyGameplayEffectSpecToTarget(*Spec.Data.Get(), TargetASC);
 
-		if (bTargetWasAlive && Applied.WasSuccessfullyApplied() && AttackerController.IsValid())
+		UE_LOG(LogShooterGame, Verbose, TEXT("Damage target=%s applied=%d health=%.1f->%.1f"),
+			*GetNameSafe(HitActor), Applied.WasSuccessfullyApplied(), HealthBefore,
+			TargetASC->GetNumericAttribute(UCombatAttributeSet::GetHealthAttribute()));
+		if (HealthBefore > 0.f && Applied.WasSuccessfullyApplied() && AttackerController.IsValid())
 		{
-			AttackerController->ClientConfirmHit();
+			AttackerController->ClientConfirmHit(FireHandle);
 		}
 	}
 }
@@ -168,6 +173,18 @@ void UGA_FireWeapon::EndAbility(
 	bool bReplicateEndAbility,
 	bool bWasCancelled)
 {
+	if (DeferredShot)
+	{
+		GetWorld()->GetTimerManager().ClearTimer(DeferredShotTimer);
+		const FShooterShotRequest Request = *DeferredShot;
+		DeferredShot.Reset();
+		// No other shot can advance the magazine while this request is pending.
+		LastSnapshot.ProcessedThrough = Request.ShotId;
+		LastSnapshot.Result = EShooterShotResult::Rejected;
+		UE_LOG(LogShooterGame, Verbose, TEXT("Cancel deferred spec=%s shot=%u ammo=%d"),
+			*Request.SpecHandle.ToString(), Request.ShotId, LastSnapshot.Ammo);
+		CastChecked<UShooterAbilitySystemComponent>(ActorInfo->AbilitySystemComponent.Get())->ClientResolveShot(Request, LastSnapshot);
+	}
 	if (FireDelayTask != nullptr)
 	{
 		FireDelayTask->EndTask();
@@ -222,7 +239,7 @@ void UGA_FireWeapon::FireHitscanShot(
 
 	if (bHit)
 	{
-		ResolveWeaponHit(*ShooterPawn, EquippedWeaponActor, *SourceAbilitySystem, FireConfig, Hit);
+		ResolveWeaponHit(*ShooterPawn, EquippedWeaponActor, *SourceAbilitySystem, CurrentSpecHandle, FireConfig, Hit);
 	}
 }
 
@@ -305,26 +322,63 @@ void UGA_FireWeapon::PredictShot()
 	}
 }
 
-FShooterShotSnapshot UGA_FireWeapon::ProcessShotRequest(
-	const FShooterShotRequest& Request, const UShooterWeaponInstance& Weapon)
+void UGA_FireWeapon::ProcessShotRequest(
+	const FShooterShotRequest& Request, const UShooterWeaponInstance& Weapon, UShooterAbilitySystemComponent& ASC)
 {
 	// Reliable, ordered on the ASC. The watermark belongs to the grant, not the press.
-	if (Request.ShotId <= LastSnapshot.ProcessedThrough)
+	if (Request.ShotId <= LastSnapshot.ProcessedThrough || (DeferredShot && Request.ShotId <= DeferredShot->ShotId))
 	{
-		return LastSnapshot;
+		return;
 	}
 
+	// Two arrivals in the same interval: settle the older one first, never build a backlog.
+	if (DeferredShot)
+	{
+		GetWorld()->GetTimerManager().ClearTimer(DeferredShotTimer);
+		const FShooterShotRequest Older = *DeferredShot;
+		DeferredShot.Reset();
+		ResolveAndReply(Older, Weapon, ASC);
+	}
+
+	const double Delay = Weapon.GetRemainingFireDelay(ASC.GetWorld()->GetTimeSeconds());
+	if (Delay > 0.0 && IsActive() && bHasAcceptedShotThisPress && Request.ActivationKey.IsValidKey()
+		&& Request.ActivationKey == CurrentActivationInfo.GetActivationPredictionKey())
+	{
+		DeferredShot = Request;
+		UE_LOG(LogShooterGame, Verbose, TEXT("Defer spec=%s shot=%u delay=%.6f"),
+			*Request.SpecHandle.ToString(), Request.ShotId, Delay);
+		GetWorld()->GetTimerManager().SetTimer(DeferredShotTimer, this, &ThisClass::FinishDeferredShot, static_cast<float>(Delay));
+		return;
+	}
+	ResolveAndReply(Request, Weapon, ASC);
+}
+
+void UGA_FireWeapon::FinishDeferredShot()
+{
+	const FShooterShotRequest Request = *DeferredShot;
+	DeferredShot.Reset();
+	// Timer and world ticks can straddle the deadline. Recheck it and the active grant.
+	ProcessShotRequest(Request, *CastChecked<UShooterWeaponInstance>(GetCurrentSourceObject()),
+		*CastChecked<UShooterAbilitySystemComponent>(GetAbilitySystemComponentFromActorInfo()));
+}
+
+void UGA_FireWeapon::ResolveAndReply(
+	const FShooterShotRequest& Request, const UShooterWeaponInstance& Weapon, UShooterAbilitySystemComponent& ASC)
+{
 	const uint32 Started = ActivationSerial;
 	const bool bSamePress = IsActive() && Request.ActivationKey.IsValidKey()
 		&& Request.ActivationKey == CurrentActivationInfo.GetActivationPredictionKey();
+	const int32 AmmoBefore = Weapon.GetCurrentMagazineAmmo();
 	const EShooterShotResult Result = bSamePress ? ResolveRequestedShot(Request) : EShooterShotResult::Rejected;
 	LastSnapshot.ProcessedThrough = Request.ShotId;
 	LastSnapshot.Ammo = Weapon.GetCurrentMagazineAmmo();
 	LastSnapshot.MagazineRevision = Weapon.GetMagazineRevision();
 	LastSnapshot.Result = Result;
-	UE_LOG(LogShooterGame, Verbose, TEXT("Resolve item=%d spec=%s key=%s shot=%u result=%s ammo=%d revision=%u"),
+	UE_LOG(LogShooterGame, Verbose, TEXT("Resolve item=%d spec=%s key=%s shot=%u result=%s ammo=%d revision=%u pawn=%s time=%.9f next=%.9f before=%d samePress=%d"),
 		Request.ItemId, *Request.SpecHandle.ToString(), *Request.ActivationKey.ToString(), Request.ShotId,
-		*UEnum::GetValueAsString(Result), LastSnapshot.Ammo, LastSnapshot.MagazineRevision);
+		*UEnum::GetValueAsString(Result), LastSnapshot.Ammo, LastSnapshot.MagazineRevision,
+		*GetNameSafe(ASC.GetAvatarActor()), ASC.GetWorld()->GetTimeSeconds(), Weapon.GetNextAllowedFireTime(), AmmoBefore, bSamePress);
+	ASC.ClientResolveShot(Request, LastSnapshot);
 	if (bSamePress && IsActive() && ActivationSerial == Started)
 	{
 		if (Result == EShooterShotResult::Accepted)
@@ -339,7 +393,6 @@ FShooterShotSnapshot UGA_FireWeapon::ProcessShotRequest(
 			EndAbility(CurrentSpecHandle, CurrentActorInfo, CurrentActivationInfo, true, Result != EShooterShotResult::Accepted);
 		}
 	}
-	return LastSnapshot;
 }
 
 void UGA_FireWeapon::ReceiveShotSnapshot(const FShooterShotRequest& Request, const FShooterShotSnapshot& Snapshot)
@@ -399,11 +452,10 @@ EShooterShotResult UGA_FireWeapon::ResolveRequestedShot(const FShooterShotReques
 	// An early repeat can be caused by jitter. A new press cannot bypass the item's deadline.
 	if (Weapon->GetRemainingFireDelay(GetWorld()->GetTimeSeconds()) > 0.0)
 	{
+		UE_LOG(LogShooterGame, Verbose, TEXT("Early shot=%u repeat=%d"), Request.ShotId, bHasAcceptedShotThisPress);
 		return bHasAcceptedShotThisPress ? EShooterShotResult::RateLimited : EShooterShotResult::Rejected;
 	}
 
-	CostGameplayEffectClass = FireCostGameplayEffectClass;
-	CooldownGameplayEffectClass = FireCooldownGameplayEffectClass;
 	const bool bCommitted = CommitAbility(CurrentSpecHandle, CurrentActorInfo, CurrentActivationInfo);
 	// A synchronous GAS callback may have replaced the avatar, grant or activation.
 	if (!bCommitted || !CanSubmit())

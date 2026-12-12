@@ -67,9 +67,6 @@ public:
 	// Returns the combat ASC through the avatar combat interface.
 	virtual UAbilitySystemComponent* GetShooterAbilitySystemComponent() const override;
 
-	// Lets APawn's controller-change notification drive Extension initialization.
-	virtual void PossessedBy(AController* NewController) override;
-
 	// Initializes ASC actor info on clients once PlayerState replicates in.
 	virtual void OnRep_PlayerState() override;
 
@@ -105,14 +102,10 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Player|Combat")
 	UShooterInventoryComponent* GetInventoryComponent() const;
 
-	// Returns the logical inventory through the equipment interface.
-	virtual UShooterInventoryComponent* GetShooterInventoryComponent() const override;
-
-	// Returns the component that owns fire/aim state and combat blocking rules.
+	// Reads weapon tags and exposes combat blocking rules.
 	UFUNCTION(BlueprintPure, Category = "Player|Combat")
 	UShooterCombatComponent* GetCombatComponent() const { return CombatComponent; }
 
-	// Returns the component that owns fire/aim state through the combat interface.
 	virtual UShooterCombatComponent* GetShooterCombatComponent() const override { return CombatComponent; }
 
 	// Returns the component that owns sprint input state and movement-speed attributes.
@@ -144,12 +137,6 @@ public:
 	// Returns whether this pawn is currently in its death presentation state.
 	UFUNCTION(BlueprintPure, Category = "Player|Combat")
 	bool IsDead() const;
-
-	// Applies the local movement-facing rules that match the combat aim state.
-	void HandleAimStateChanged(bool bIsNowAiming);
-
-	// Applies aim presentation through the combat interface.
-	virtual void HandleShooterAimStateChanged(bool bIsNowAiming) override;
 
 protected:
 	// Binds health delegates once components are ready.

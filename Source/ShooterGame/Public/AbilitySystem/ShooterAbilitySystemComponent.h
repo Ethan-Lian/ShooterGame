@@ -19,7 +19,6 @@ public:
 	UFUNCTION(Server, Reliable)
 	void ServerSubmitShot(const FShooterShotRequest& Request);
 
-private:
 	UFUNCTION(Client, Reliable)
 	void ClientResolveShot(const FShooterShotRequest& Request, const FShooterShotSnapshot& Snapshot);
 };

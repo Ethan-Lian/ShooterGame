@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "GameFramework/PlayerController.h"
 #include "GameplayTagContainer.h"
+#include "GameplayAbilitySpecHandle.h"
 #include "ShooterPlayerController.generated.h"
 
 class ACharacter;
@@ -26,6 +27,9 @@ public:
 
 	// Adds configured input mapping contexts for the locally controlled player.
 	virtual void BeginPlay() override;
+#if WITH_EDITOR
+	virtual void NotifyLoadedWorld(FName WorldPackageName, bool bFinalDest) override;
+#endif
 
 	// Binds Enhanced Input actions from the configured input data asset.
 	virtual void SetupInputComponent() override;
@@ -49,7 +53,7 @@ public:
 	void ClientConfirmKill(const FString& VictimName);
 
 	UFUNCTION(Client, Unreliable)
-	void ClientConfirmHit();
+	void ClientConfirmHit(FGameplayAbilitySpecHandle FireHandle);
 
 	// The server supplies the actual respawn delay; the local view closes before possession changes.
 	UFUNCTION(Client, Reliable)

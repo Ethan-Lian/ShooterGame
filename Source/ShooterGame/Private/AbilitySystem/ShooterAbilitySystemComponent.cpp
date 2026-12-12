@@ -94,13 +94,13 @@ void UShooterAbilitySystemComponent::ServerSubmitShot_Implementation(const FShoo
 	FGameplayAbilitySpec* Spec = FindAbilitySpecFromHandle(Request.SpecHandle, EConsiderPending::None);
 	UGA_FireWeapon* Fire = Spec ? Cast<UGA_FireWeapon>(Spec->GetPrimaryInstance()) : nullptr;
 	const UShooterWeaponInstance* Weapon = Spec ? Cast<UShooterWeaponInstance>(Spec->SourceObject.Get()) : nullptr;
-	FShooterShotSnapshot Snapshot;
 	if (Fire && Weapon && Weapon->GetItemId() == Request.ItemId)
 	{
-		Snapshot = Fire->ProcessShotRequest(Request, *Weapon);
+		Fire->ProcessShotRequest(Request, *Weapon, *this);
+		return;
 	}
 	// Revoked grants have no live ledger to update. Never route their reply to a replacement.
-	ClientResolveShot(Request, Snapshot);
+	ClientResolveShot(Request, FShooterShotSnapshot());
 }
 
 void UShooterAbilitySystemComponent::ClientResolveShot_Implementation(

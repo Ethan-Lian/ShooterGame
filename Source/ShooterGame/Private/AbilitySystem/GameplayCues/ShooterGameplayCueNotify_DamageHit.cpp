@@ -72,6 +72,7 @@ bool UShooterGameplayCueNotify_DamageHit::OnExecute_Implementation(AActor* MyTar
 		UE_LOG(LogShooterGame, Warning, TEXT("DamageHit GameplayCue executed but no impact Niagara or sound is configured on the Cue asset."));
 	}
 
+	UE_LOG(LogShooterGame, Verbose, TEXT("Impact target=%s surface=%d"), *GetNameSafe(MyTarget), bSurfaceImpact);
 	return bSpawnedCueEffect;
 }
 

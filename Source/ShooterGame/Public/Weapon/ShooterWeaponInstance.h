@@ -18,6 +18,7 @@ public:
 	int32 GetCurrentMagazineAmmo() const { return CurrentMagazineAmmo; }
 
 	// Server game time. A release or reload does not reset this deadline.
+	double GetNextAllowedFireTime() const { return NextAllowedFireTime; }
 	double GetRemainingFireDelay(double Now) const { return FMath::Max(0.0, NextAllowedFireTime - Now); }
 
 	virtual bool IsSupportedForNetworking() const override { return true; }

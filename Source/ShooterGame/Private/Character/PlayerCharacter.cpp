@@ -163,11 +163,6 @@ UShooterInventoryComponent* APlayerCharacter::GetInventoryComponent() const
 	return ShooterPlayerState != nullptr ? ShooterPlayerState->GetInventoryComponent() : nullptr;
 }
 
-UShooterInventoryComponent* APlayerCharacter::GetShooterInventoryComponent() const
-{
-	return GetInventoryComponent();
-}
-
 bool APlayerCharacter::IsAiming() const
 {
 	return CombatComponent != nullptr && CombatComponent->IsAiming();
@@ -187,28 +182,6 @@ bool APlayerCharacter::IsDead() const
 {
 	const UAbilitySystemComponent* AbilitySystemComponent = GetAbilitySystemComponent();
 	return AbilitySystemComponent != nullptr && AbilitySystemComponent->HasMatchingGameplayTag(TAG_State_Dead);
-}
-
-void APlayerCharacter::HandleAimStateChanged(bool bIsNowAiming)
-{
-	UCharacterMovementComponent* MovementComponent = GetCharacterMovement();
-	if (MovementComponent == nullptr)
-	{
-		return;
-	}
-
-	bUseControllerRotationYaw = true;
-	MovementComponent->bOrientRotationToMovement = false;
-}
-
-void APlayerCharacter::HandleShooterAimStateChanged(bool bIsNowAiming)
-{
-	HandleAimStateChanged(bIsNowAiming);
-}
-
-void APlayerCharacter::PossessedBy(AController* NewController)
-{
-	Super::PossessedBy(NewController);
 }
 
 void APlayerCharacter::OnRep_PlayerState()
