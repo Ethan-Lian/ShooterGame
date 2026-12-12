@@ -6,8 +6,8 @@
 class ACharacter;
 class AShooterWeaponEquipmentActor;
 class UShooterInventoryComponent;
+class UShooterWeaponInstance;
 class UWeaponDataAsset;
-struct FWeaponInventoryEntry;
 
 UCLASS(ClassGroup = (ShooterGame), Blueprintable, BlueprintType, meta = (BlueprintSpawnableComponent))
 class SHOOTERGAME_API UShooterWeaponEquipmentComponent : public UActorComponent
@@ -24,8 +24,7 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Shooter|Combat")
 	AShooterWeaponEquipmentActor* GetEquippedWeapon() const { return EquippedWeapon; }
 
-	// Borrows the current Inventory entry; do not retain it across inventory mutations.
-	const FWeaponInventoryEntry* GetEquippedInventoryEntry() const;
+	const UShooterWeaponInstance* GetEquippedWeaponInstance() const;
 
 	// Returns the logical inventory item currently equipped by this pawn.
 	UFUNCTION(BlueprintPure, Category = "Shooter|Combat")
@@ -57,8 +56,7 @@ private:
 	// Equips the logical inventory entry addressed by its stable item id.
 	bool EquipInventoryItemById(int32 ItemId);
 
-	// Spawns a fresh equipped presentation actor for the supplied logical inventory entry.
-	AShooterWeaponEquipmentActor* SpawnEquippedWeaponActor(const FWeaponInventoryEntry& Entry);
+	AShooterWeaponEquipmentActor* SpawnEquippedWeaponActor(UWeaponDataAsset& WeaponDefinition);
 
 	// Destroys the current equipped presentation actor when it is no longer needed.
 	void DestroyEquippedWeaponActor();

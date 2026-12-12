@@ -44,9 +44,6 @@ public:
 	// Stops held actions through their ordinary release paths before a local menu opens.
 	void ClearHeldGameplayInput();
 
-	// Listen Server host only; the local host can call its GameMode without an RPC.
-	bool RequestPlayAgain();
-
 	// Called by the server on the attacker; also executes once for the listen host.
 	UFUNCTION(Client, Reliable)
 	void ClientConfirmKill(const FString& VictimName);

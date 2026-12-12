@@ -11,6 +11,7 @@
 #include "Interfaces/ShooterEquipmentInterface.h"
 #include "Net/UnrealNetwork.h"
 #include "Weapon/ShooterWeaponEquipmentActor.h"
+#include "Weapon/ShooterWeaponInstance.h"
 #include "Weapon/WeaponDataAsset.h"
 #include "UObject/ConstructorHelpers.h"
 #include "ShooterGame.h"
@@ -53,17 +54,16 @@ bool UShooterWeaponEquipmentComponent::HandleOwnerDeath()
 	DestroyEquippedWeaponActor();
 	if (UShooterInventoryComponent* InventoryComponent = GetOwningInventoryComponent())
 	{
-		FWeaponInventoryEntry RemovedEntry;
-		InventoryComponent->RemoveWeaponByItemId(EquippedItemId, RemovedEntry);
+		InventoryComponent->RemoveWeaponByItemId(EquippedItemId);
 	}
 	EquippedItemId = INDEX_NONE;
 	return bHadWeapon;
 }
 
-const FWeaponInventoryEntry* UShooterWeaponEquipmentComponent::GetEquippedInventoryEntry() const
+const UShooterWeaponInstance* UShooterWeaponEquipmentComponent::GetEquippedWeaponInstance() const
 {
 	const UShooterInventoryComponent* Inventory = GetOwningInventoryComponent();
-	return Inventory != nullptr ? Inventory->GetInventoryEntryByItemId(EquippedItemId) : nullptr;
+	return Inventory != nullptr ? Inventory->FindWeaponByItemId(EquippedItemId) : nullptr;
 }
 
 void UShooterWeaponEquipmentComponent::RefreshEquipmentForPawnReady()
@@ -90,8 +90,8 @@ void UShooterWeaponEquipmentComponent::RefreshEquipmentForPawnReady()
 			return;
 		}
 
-		const FWeaponInventoryEntry* ExistingEntry = InventoryComponent->GetDefaultWeaponEntry();
-		int32 ItemId = ExistingEntry != nullptr ? ExistingEntry->ItemId : INDEX_NONE;
+		const UShooterWeaponInstance* DefaultWeapon = InventoryComponent->GetDefaultWeaponInstance();
+		int32 ItemId = DefaultWeapon != nullptr ? DefaultWeapon->GetItemId() : INDEX_NONE;
 		const bool bNeedsGrant = ItemId == INDEX_NONE;
 		if (bNeedsGrant && !InventoryComponent->AddWeaponFromDefinition(DefaultWeaponDefinition, ItemId))
 		{
@@ -101,8 +101,7 @@ void UShooterWeaponEquipmentComponent::RefreshEquipmentForPawnReady()
 
 		if (!EquipInventoryItemById(ItemId) && bNeedsGrant)
 		{
-			FWeaponInventoryEntry RemovedEntry;
-			InventoryComponent->RemoveWeaponByItemId(ItemId, RemovedEntry);
+			InventoryComponent->RemoveWeaponByItemId(ItemId);
 			UE_LOG(LogShooterGame, Error, TEXT("Failed to equip default weapon for %s."), *GetNameSafe(OwnerActor));
 		}
 	}
@@ -181,8 +180,9 @@ bool UShooterWeaponEquipmentComponent::EquipInventoryItemById(int32 ItemId)
 		return false;
 	}
 
-	const FWeaponInventoryEntry* InventoryEntry = InventoryComponent->GetInventoryEntryByItemId(ItemId);
-	if (InventoryEntry == nullptr || !InventoryEntry->IsValid())
+	const UShooterWeaponInstance* Weapon = InventoryComponent->FindWeaponByItemId(ItemId);
+	UWeaponDataAsset* WeaponDefinition = Weapon != nullptr ? Weapon->GetDefinition() : nullptr;
+	if (WeaponDefinition == nullptr || WeaponDefinition->EquipmentActorClass == nullptr)
 	{
 		return false;
 	}
@@ -192,8 +192,8 @@ bool UShooterWeaponEquipmentComponent::EquipInventoryItemById(int32 ItemId)
 		DestroyEquippedWeaponActor();
 	}
 
-	EquippedItemId = InventoryEntry->ItemId;
-	AShooterWeaponEquipmentActor* SpawnedWeapon = SpawnEquippedWeaponActor(*InventoryEntry);
+	EquippedItemId = ItemId;
+	AShooterWeaponEquipmentActor* SpawnedWeapon = SpawnEquippedWeaponActor(*WeaponDefinition);
 	EquippedWeapon = SpawnedWeapon;
 	if (SpawnedWeapon == nullptr)
 	{
@@ -218,25 +218,24 @@ bool UShooterWeaponEquipmentComponent::EquipInventoryItemById(int32 ItemId)
 	return true;
 }
 
-AShooterWeaponEquipmentActor* UShooterWeaponEquipmentComponent::SpawnEquippedWeaponActor(const FWeaponInventoryEntry& Entry)
+AShooterWeaponEquipmentActor* UShooterWeaponEquipmentComponent::SpawnEquippedWeaponActor(UWeaponDataAsset& WeaponDefinition)
 {
 	ACharacter* OwnerCharacter = GetOwningCharacter();
 	UWorld* World = GetWorld();
-	if (OwnerCharacter == nullptr || World == nullptr || !Entry.IsValid())
+	if (OwnerCharacter == nullptr || World == nullptr)
 	{
 		return nullptr;
 	}
 
-	UWeaponDataAsset* WeaponDefinition = Entry.WeaponDefinition;
 	AShooterWeaponEquipmentActor* SpawnedWeapon = World->SpawnActorDeferred<AShooterWeaponEquipmentActor>(
-		WeaponDefinition->EquipmentActorClass,
+		WeaponDefinition.EquipmentActorClass,
 		OwnerCharacter->GetActorTransform(),
 		OwnerCharacter,
 		OwnerCharacter,
 		ESpawnActorCollisionHandlingMethod::AlwaysSpawn);
 	if (SpawnedWeapon != nullptr)
 	{
-		SpawnedWeapon->InitializeFromDefinition(WeaponDefinition);
+		SpawnedWeapon->InitializeFromDefinition(&WeaponDefinition);
 	}
 
 	return SpawnedWeapon;

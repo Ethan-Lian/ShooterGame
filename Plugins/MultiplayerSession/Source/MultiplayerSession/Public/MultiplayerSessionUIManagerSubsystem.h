@@ -32,9 +32,6 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Multiplayer Sessions|UI")
 	void HideMenu(UMenu* InMenuWidget);
 
-	UFUNCTION(BlueprintCallable, Category = "Multiplayer Sessions|Travel")
-	bool StartHostedGame();
-
 private:
 	UFUNCTION()
 	void HandleFlowStateChanged(EMultiplayerSessionFlowState State, FText Error);

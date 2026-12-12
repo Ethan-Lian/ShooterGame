@@ -27,10 +27,6 @@ public:
 	// Schedules an automatic respawn for a controller whose pawn has entered death.
 	void RequestPlayerRespawn(AController* Controller, APlayerCharacter* DeadCharacter);
 
-	// validate the local host and finalized results, then request travel.
-	// True means travel entered LeavingMap, not that the next match has loaded.
-	bool TryRestartMatch(APlayerController* RequestingController);
-
 	void RegisterControlPoint(AShooterControlPoint* Point);
 	void UnregisterControlPoint(AShooterControlPoint* Point);
 	void NotifyControlPointOccupancyChanged(AShooterControlPoint* Point);
@@ -110,4 +106,7 @@ private:
 	TMap<TWeakObjectPtr<AController>, FTimerHandle> RespawnTimers;
 
 	FDelegateHandle PlayerDeathMessageListenerHandle;
+
+	// set timer manager to control next restart
+	FTimerHandle NextMatchTimerHandle;
 };

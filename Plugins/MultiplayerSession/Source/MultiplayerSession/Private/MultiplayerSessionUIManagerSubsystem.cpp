@@ -184,11 +184,6 @@ void UMultiplayerSessionUIManagerSubsystem::HandlePostLoadMap(UWorld* LoadedWorl
 	}
 }
 
-bool UMultiplayerSessionUIManagerSubsystem::StartHostedGame()
-{
-	return SessionFlow && SessionFlow->StartHostedGame();
-}
-
 bool UMultiplayerSessionUIManagerSubsystem::IsUsableLocalPlayerController(const APlayerController* PlayerController) const
 {
 	if (!PlayerController || !PlayerController->IsLocalController())

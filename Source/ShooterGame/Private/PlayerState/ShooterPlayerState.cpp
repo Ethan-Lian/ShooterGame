@@ -14,6 +14,8 @@
 
 AShooterPlayerState::AShooterPlayerState()
 {
+	bReplicateUsingRegisteredSubObjectList = true;
+
 	// PlayerState defaults to a low update rate, which makes replicated attributes feel delayed.
 	SetNetUpdateFrequency(100.f);
 

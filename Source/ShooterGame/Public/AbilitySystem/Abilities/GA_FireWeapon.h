@@ -43,14 +43,7 @@ private:
 	// Starts the next delay task for automatic fire.
 	void QueueNextShot(float FireInterval);
 
-	// Resolves the center-screen aim point from the player's authoritative view.
-	bool ResolveAimPoint(
-		const APawn* ShooterPawn,
-		const AShooterWeaponEquipmentActor* EquippedWeaponActor,
-		const FWeaponFireConfig& FireConfig,
-		FVector& OutAimPoint) const;
-
-	// Applies immediate damage through a muzzle-to-aim hitscan trace.
+	// Applies immediate damage from the authoritative view trace; the muzzle is cosmetic.
 	void FireHitscanShot(
 		APawn* ShooterPawn,
 		AShooterWeaponEquipmentActor* EquippedWeaponActor,
@@ -58,13 +51,12 @@ private:
 		const FWeaponFireConfig& FireConfig,
 		const FTransform& MuzzleTransform);
 
-	// Sends the existing fire cue with a direction that matches the gameplay shot.
+	// Sends the fire cue for muzzle flash, sound and local fire feedback.
 	void ExecuteFireCue(
 		APawn* ShooterPawn,
 		AShooterWeaponEquipmentActor* EquippedWeaponActor,
 		UAbilitySystemComponent* SourceAbilitySystem,
-		const FVector& MuzzleLocation,
-		const FVector& ShotDirection) const;
+		const FVector& MuzzleLocation) const;
 
 	// Continues automatic fire using the current weapon config.
 	UFUNCTION()

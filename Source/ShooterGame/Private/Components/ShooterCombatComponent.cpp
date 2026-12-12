@@ -9,6 +9,7 @@
 #include "Interfaces/ShooterEquipmentInterface.h"
 #include "Net/UnrealNetwork.h"
 #include "Components/ShooterInventoryComponent.h"
+#include "Weapon/ShooterWeaponInstance.h"
 #include "Weapon/WeaponDataAsset.h"
 #include "GameFramework/GameStateBase.h"
 #include "GameState/ShooterGameState.h"
@@ -305,8 +306,8 @@ void UShooterCombatComponent::BeginReload()
 	UShooterInventoryComponent* Inventory = GetOwningInventoryComponent();
 	UShooterWeaponEquipmentComponent* Equipment = GetOwningWeaponEquipmentComponent();
 	const int32 ItemId = Equipment != nullptr ? Equipment->GetEquippedItemId() : INDEX_NONE;
-	const FWeaponInventoryEntry* Entry = Inventory != nullptr ? Inventory->GetInventoryEntryByItemId(ItemId) : nullptr;
-	const UWeaponDataAsset* WeaponDefinition = Entry != nullptr ? Entry->WeaponDefinition : nullptr;
+	const UShooterWeaponInstance* Weapon = Inventory != nullptr ? Inventory->FindWeaponByItemId(ItemId) : nullptr;
+	const UWeaponDataAsset* WeaponDefinition = Weapon != nullptr ? Weapon->GetDefinition() : nullptr;
 	const float ReloadDuration = WeaponDefinition != nullptr ? WeaponDefinition->AmmoConfig.ReloadDurationSeconds : 0.f;
 	if (IsWeaponInteractionBlocked() || IsReloading() || Inventory == nullptr || Equipment == nullptr
 		|| ItemId == INDEX_NONE || !Inventory->CanReload(ItemId)

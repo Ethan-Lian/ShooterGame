@@ -580,7 +580,6 @@ void APlayerCharacter::Tick(float DeltaSeconds)
 		return;
 	}
 	// Smooth only the stance offset, so falling and ordinary movement stay responsive.
-	// Update on the server too: its aim traces use this same camera position.
 	CrouchCameraOffset = FMath::FInterpTo(CrouchCameraOffset, 0.f, DeltaSeconds, CrouchCameraInterpSpeed);
 	FollowCamera->SetRelativeLocation(FVector(0.f, 0.f, BaseEyeHeight + CrouchCameraOffset));
 }

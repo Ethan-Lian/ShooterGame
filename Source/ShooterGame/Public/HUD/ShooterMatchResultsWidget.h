@@ -4,7 +4,6 @@
 #include "Gameplay/ShooterMatchResultTypes.h"
 #include "ShooterMatchResultsWidget.generated.h"
 
-class UButton;
 class UTextBlock;
 class UVerticalBox;
 class UShooterMatchResultRowWidget;
@@ -22,7 +21,6 @@ public:
 
 protected:
 	virtual void NativeConstruct() override;
-	virtual void NativeDestruct() override;
 	virtual FReply NativeOnPreviewKeyDown(const FGeometry& InGeometry, const FKeyEvent& InKeyEvent) override;
 
 	UPROPERTY(EditDefaultsOnly, Category = "Shooter|Match")
@@ -43,16 +41,9 @@ protected:
 	UPROPERTY(meta = (BindWidget))
 	TObjectPtr<UTextBlock> HostStatusText;
 
-	UPROPERTY(meta = (BindWidget))
-	TObjectPtr<UButton> PlayAgainButton;
-
 private:
-	void RefreshPlayAgainState();
+	void RefreshNextMatchStatus();
 
-	UFUNCTION()
-	void HandlePlayAgainClicked();
-
-	FText PlayAgainError;
 	TArray<FShooterMatchResultRow> RenderedRows;
 	int32 RenderedLocalPlayerId = INDEX_NONE;
 	bool bHasRenderedResults = false;

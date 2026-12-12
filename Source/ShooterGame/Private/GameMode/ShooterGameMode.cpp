@@ -38,32 +38,16 @@ TSubclassOf<AGameSession> AShooterGameMode::GetGameSessionClass() const
 	return AMultiplayerGameSession::StaticClass();
 }
 
-bool AShooterGameMode::TryRestartMatch(APlayerController* RequestingController)
-{
-	if (RequestingController == nullptr
-		|| RequestingController->GetWorld() != GetWorld()
-		|| !RequestingController->HasAuthority()
-		|| !RequestingController->IsLocalPlayerController()
-		|| GetMatchState() != MatchState::WaitingPostMatch)
-	{
-		return false;
-	}
-
-	const AShooterGameState* State = GetGameState<AShooterGameState>();
-
-	if (State == nullptr || !State->GetMatchResults().bIsFinalized)
-	{
-		return false;
-	}
-
-	RestartGame();
-
-	return GetMatchState() == MatchState::LeavingMap;
-}
-
 void AShooterGameMode::RestartGame()
 {
 	// Set on the current instance so Blueprint defaults cannot select hard travel.
+	if (GetNetMode() != NM_DedicatedServer
+		|| GetMatchState() != MatchState::WaitingPostMatch
+		|| !GetGameState<AShooterGameState>()->GetMatchResults().bIsFinalized)
+	{
+		return;
+	}
+
 	bUseSeamlessTravel = true;
 	Super::RestartGame();
 }
@@ -85,6 +69,7 @@ void AShooterGameMode::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
 	ClearRespawnTimers();
 	GetWorldTimerManager().ClearTimer(ControlPointScoreTimerHandle);
+	GetWorldTimerManager().ClearTimer(NextMatchTimerHandle);
 	ScoringPlayer.Reset();
 	ControlPoint.Reset();
 
@@ -229,8 +214,11 @@ void AShooterGameMode::HandleMatchHasStarted()
 
 bool AShooterGameMode::ReadyToStartMatch_Implementation()
 {
-	if (GetMatchState() != MatchState::WaitingToStart
-		|| NumPlayers <= 0
+	constexpr int32 RequiredPlayers = 2;
+
+	if (GetNetMode() != NM_DedicatedServer
+		|| GetMatchState() != MatchState::WaitingToStart
+		|| NumPlayers < RequiredPlayers
 		|| !GameSession
 		|| NumPlayers > GameSession->MaxPlayers
 		|| NumTravellingPlayers != 0)
@@ -321,14 +309,19 @@ void AShooterGameMode::EndMatch()
 	}
 
 	StopControlPointScoring(GetScoringServerTime());
-
 	const FShooterMatchResults Results = BuildMatchResults();
 
 	Super::EndMatch();
-
 	StopMatchGameplay();
-
 	GetGameState<AShooterGameState>()->SetMatchResults(Results);
+
+	constexpr float ResultDisplaySeconds = 10.f;
+	GetWorldTimerManager().SetTimer(
+		NextMatchTimerHandle,
+		this,
+		&AShooterGameMode::RestartGame,
+		ResultDisplaySeconds,
+		false);
 }
 
 FShooterMatchResults AShooterGameMode::BuildMatchResults() const
