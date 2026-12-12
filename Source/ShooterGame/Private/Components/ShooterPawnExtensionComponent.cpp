@@ -84,20 +84,7 @@ void UShooterPawnExtensionComponent::TryInitializePawn()
 		&& AbilitySystemComponent->GetAvatarActor() == Pawn
 		&& InitState == EShooterPawnInitState::GameplayReady)
 	{
-		if (AbilitySystemComponent->HasMatchingGameplayTag(TAG_State_Dead))
-		{
-			Pawn->ApplyDeathPresentation();
-		}
-		else
-		{
-			Pawn->RestoreAlivePresentation();
-		}
-
-		if (UShooterWeaponEquipmentComponent* EquipmentComponent = Pawn->GetWeaponEquipmentComponent())
-		{
-			EquipmentComponent->RefreshEquipmentForPawnReady();
-		}
-
+		RefreshPawnLifeState();
 		return;
 	}
 
@@ -154,20 +141,7 @@ void UShooterPawnExtensionComponent::TryInitializePawn()
 		return;
 	}
 
-	if (AbilitySystemComponent->HasMatchingGameplayTag(TAG_State_Dead))
-	{
-		Pawn->ApplyDeathPresentation();
-	}
-	else
-	{
-		Pawn->RestoreAlivePresentation();
-	}
-
-	if (UShooterWeaponEquipmentComponent* EquipmentComponent = Pawn->GetWeaponEquipmentComponent())
-	{
-		EquipmentComponent->RefreshEquipmentForPawnReady();
-	}
-
+	RefreshPawnLifeState();
 }
 
 void UShooterPawnExtensionComponent::BindPawnComponents(UAbilitySystemComponent* InAbilitySystemComponent)
@@ -216,11 +190,6 @@ void UShooterPawnExtensionComponent::BindDeathStateTag(UAbilitySystemComponent* 
 		EGameplayTagEventType::NewOrRemoved).AddUObject(
 		this,
 		&UShooterPawnExtensionComponent::HandleDeathStateTagChanged);
-
-	if (InAbilitySystemComponent->HasMatchingGameplayTag(TAG_State_Dead))
-	{
-		HandleDeathStateTagChanged(TAG_State_Dead, InAbilitySystemComponent->GetTagCount(TAG_State_Dead));
-	}
 }
 
 void UShooterPawnExtensionComponent::UnbindDeathStateTag()
@@ -238,32 +207,34 @@ void UShooterPawnExtensionComponent::UnbindDeathStateTag()
 
 void UShooterPawnExtensionComponent::HandleDeathStateTagChanged(const FGameplayTag Tag, int32 NewCount)
 {
-	if (Tag != TAG_State_Dead)
+	if (Tag == TAG_State_Dead && IsGameplayReady())
 	{
-		return;
+		RefreshPawnLifeState();
 	}
+}
 
+void UShooterPawnExtensionComponent::RefreshPawnLifeState()
+{
 	APlayerCharacter* Pawn = GetOwningPawn();
-	if (Pawn == nullptr)
+	UAbilitySystemComponent* ASC = BoundAbilitySystemComponent.Get();
+	if (!Pawn || !ASC || ASC->GetAvatarActor() != Pawn)
 	{
 		return;
 	}
 
-	if (NewCount > 0)
+	UShooterWeaponEquipmentComponent* Equipment = Pawn->GetWeaponEquipmentComponent();
+	if (ASC->HasMatchingGameplayTag(TAG_State_Dead))
 	{
+		Equipment->UninitializeForPawn(BoundPlayerState.Get());
+		Pawn->GetCombatComponent()->HandleOwnerDeath();
+		Pawn->GetMovementStateComponent()->HandleOwnerDeath();
 		Pawn->ApplyDeathPresentation();
+		return;
 	}
-	else if (NewCount == 0)
-	{
-		Pawn->RestoreAlivePresentation();
-		if (IsGameplayReady())
-		{
-			if (UShooterWeaponEquipmentComponent* EquipmentComponent = Pawn->GetWeaponEquipmentComponent())
-			{
-				EquipmentComponent->RefreshEquipmentForPawnReady();
-			}
-		}
-	}
+
+	Pawn->GetCombatComponent()->HandleOwnerRespawn();
+	Pawn->RestoreAlivePresentation();
+	Equipment->RefreshEquipmentForPawnReady();
 }
 
 void UShooterPawnExtensionComponent::UninitializePawn()
@@ -271,16 +242,25 @@ void UShooterPawnExtensionComponent::UninitializePawn()
 	APlayerCharacter* Pawn = GetOwningPawn();
 	UAbilitySystemComponent* AbilitySystemComponent = BoundAbilitySystemComponent.Get();
 
+	UnbindDeathStateTag();
+	if (Pawn && Pawn->GetWeaponEquipmentComponent())
+	{
+		Pawn->GetWeaponEquipmentComponent()->UninitializeForPawn(BoundPlayerState.Get());
+	}
+
 	if (AbilitySystemComponent != nullptr && Pawn != nullptr && AbilitySystemComponent->GetAvatarActor() == Pawn)
 	{
 		// Phase 1 treats all active abilities as Pawn-scoped. Future PlayerState-scoped
 		// abilities must opt into a survive-avatar tag and be excluded here.
 		AbilitySystemComponent->CancelAbilities();
-		if (UShooterAbilitySystemComponent* ShooterAbilitySystemComponent = Cast<UShooterAbilitySystemComponent>(AbilitySystemComponent))
+		if (AbilitySystemComponent->GetAvatarActor() == Pawn)
 		{
-			ShooterAbilitySystemComponent->ClearAbilityInput();
+			if (UShooterAbilitySystemComponent* ShooterAbilitySystemComponent = Cast<UShooterAbilitySystemComponent>(AbilitySystemComponent))
+			{
+				ShooterAbilitySystemComponent->ClearAbilityInput();
+			}
+			AbilitySystemComponent->RemoveAllGameplayCues();
 		}
-		AbilitySystemComponent->RemoveAllGameplayCues();
 	}
 
 	if (Pawn != nullptr)
@@ -295,11 +275,6 @@ void UShooterPawnExtensionComponent::UninitializePawn()
 			CombatComponent->UninitializeForPawn();
 		}
 
-		if (UShooterWeaponEquipmentComponent* EquipmentComponent = Pawn->GetWeaponEquipmentComponent())
-		{
-			EquipmentComponent->UninitializeForPawn();
-		}
-
 		if (UShooterMovementStateComponent* MovementComponent = Pawn->GetMovementStateComponent())
 		{
 			MovementComponent->UninitializeFromAbilitySystem();
@@ -310,8 +285,6 @@ void UShooterPawnExtensionComponent::UninitializePawn()
 			HealthComponent->UninitializeFromAbilitySystem();
 		}
 	}
-
-	UnbindDeathStateTag();
 
 	if (AbilitySystemComponent != nullptr && Pawn != nullptr && AbilitySystemComponent->GetAvatarActor() == Pawn)
 	{

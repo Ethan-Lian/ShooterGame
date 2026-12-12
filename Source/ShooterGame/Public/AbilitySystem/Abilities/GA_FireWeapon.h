@@ -34,11 +34,11 @@ public:
 		bool bWasCancelled) override;
 
 private:
-	// Commits optional fire cost/cooldown before one shot leaves the weapon.
-	bool CommitFireShot();
+	enum class EShotTrigger : uint8 { Press, Repeat };
+	void TryFire(EShotTrigger Trigger);
 
-	// Validates the avatar/weapon chain and fires one Hitscan shot.
-	bool FireSingleShot(float& OutFireInterval);
+	// InstancedPerActor may end and reactivate during a synchronous GAS callback.
+	uint32 ActivationSerial = 0;
 
 	// Starts the next delay task for automatic fire.
 	void QueueNextShot(float FireInterval);
@@ -48,8 +48,7 @@ private:
 		APawn* ShooterPawn,
 		AShooterWeaponEquipmentActor* EquippedWeaponActor,
 		UAbilitySystemComponent* SourceAbilitySystem,
-		const FWeaponFireConfig& FireConfig,
-		const FTransform& MuzzleTransform);
+		const FWeaponFireConfig& FireConfig);
 
 	// Sends the fire cue for muzzle flash, sound and local fire feedback.
 	void ExecuteFireCue(

@@ -1,15 +1,14 @@
 #include "Components/ShooterWeaponEquipmentComponent.h"
 
+#include "Abilities/GameplayAbility.h"
 #include "AbilitySystemComponent.h"
 #include "AbilitySystem/ShooterGameplayTags.h"
+#include "Character/PlayerCharacter.h"
 #include "Components/ShooterInventoryComponent.h"
 #include "Components/ShooterPawnExtensionComponent.h"
-#include "Character/PlayerCharacter.h"
 #include "Engine/World.h"
-#include "GameFramework/Character.h"
-#include "Interfaces/ShooterCombatInterface.h"
-#include "Interfaces/ShooterEquipmentInterface.h"
 #include "Net/UnrealNetwork.h"
+#include "PlayerState/ShooterPlayerState.h"
 #include "Weapon/ShooterWeaponEquipmentActor.h"
 #include "Weapon/ShooterWeaponInstance.h"
 #include "Weapon/WeaponDataAsset.h"
@@ -34,247 +33,174 @@ void UShooterWeaponEquipmentComponent::GetLifetimeReplicatedProps(TArray<FLifeti
 	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
 	DOREPLIFETIME(UShooterWeaponEquipmentComponent, EquippedWeapon);
 	DOREPLIFETIME_CONDITION(UShooterWeaponEquipmentComponent, EquippedItemId, COND_OwnerOnly);
-}
-
-bool UShooterWeaponEquipmentComponent::HandleOwnerDeath()
-{
-	AActor* OwnerActor = GetOwner();
-	if (OwnerActor == nullptr)
-	{
-		return false;
-	}
-
-	if (!OwnerActor->HasAuthority())
-	{
-		ClearLocalEquippedWeaponPresentation();
-		return false;
-	}
-
-	const bool bHadWeapon = EquippedWeapon != nullptr || EquippedItemId != INDEX_NONE;
-	DestroyEquippedWeaponActor();
-	if (UShooterInventoryComponent* InventoryComponent = GetOwningInventoryComponent())
-	{
-		InventoryComponent->RemoveWeaponByItemId(EquippedItemId);
-	}
-	EquippedItemId = INDEX_NONE;
-	return bHadWeapon;
+	DOREPLIFETIME_CONDITION(UShooterWeaponEquipmentComponent, FireAbilityHandle, COND_OwnerOnly);
 }
 
 const UShooterWeaponInstance* UShooterWeaponEquipmentComponent::GetEquippedWeaponInstance() const
 {
-	const UShooterInventoryComponent* Inventory = GetOwningInventoryComponent();
-	return Inventory != nullptr ? Inventory->FindWeaponByItemId(EquippedItemId) : nullptr;
+	const APlayerCharacter* Pawn = Cast<APlayerCharacter>(GetOwner());
+	const UShooterInventoryComponent* Inventory = Pawn ? Pawn->GetInventoryComponent() : nullptr;
+	return Inventory ? Inventory->FindWeaponByItemId(EquippedItemId) : nullptr;
 }
 
-void UShooterWeaponEquipmentComponent::RefreshEquipmentForPawnReady()
+const FGameplayAbilitySpec* UShooterWeaponEquipmentComponent::GetReadyFireSpec(const UAbilitySystemComponent& ASC) const
 {
-	const APlayerCharacter* OwnerPawn = Cast<APlayerCharacter>(GetOwner());
-	if (OwnerPawn == nullptr || OwnerPawn->GetPawnExtensionComponent() == nullptr || !OwnerPawn->GetPawnExtensionComponent()->IsGameplayReady())
-	{
-		return;
-	}
-
-	AActor* OwnerActor = GetOwner();
-	UShooterInventoryComponent* InventoryComponent = GetOwningInventoryComponent();
-
-	if (IsEquipmentInteractionBlocked())
-	{
-		return;
-	}
-
-	if (OwnerActor != nullptr && OwnerActor->HasAuthority() && EquippedWeapon == nullptr && InventoryComponent != nullptr)
-	{
-		if (DefaultWeaponDefinition == nullptr)
-		{
-			UE_LOG(LogShooterGame, Error, TEXT("%s requires a default Hitscan weapon definition."), *GetNameSafe(OwnerActor));
-			return;
-		}
-
-		const UShooterWeaponInstance* DefaultWeapon = InventoryComponent->GetDefaultWeaponInstance();
-		int32 ItemId = DefaultWeapon != nullptr ? DefaultWeapon->GetItemId() : INDEX_NONE;
-		const bool bNeedsGrant = ItemId == INDEX_NONE;
-		if (bNeedsGrant && !InventoryComponent->AddWeaponFromDefinition(DefaultWeaponDefinition, ItemId))
-		{
-			UE_LOG(LogShooterGame, Error, TEXT("Failed to grant default weapon to %s."), *GetNameSafe(OwnerActor));
-			return;
-		}
-
-		if (!EquipInventoryItemById(ItemId) && bNeedsGrant)
-		{
-			InventoryComponent->RemoveWeaponByItemId(ItemId);
-			UE_LOG(LogShooterGame, Error, TEXT("Failed to equip default weapon for %s."), *GetNameSafe(OwnerActor));
-		}
-	}
-
-	if (EquippedWeapon != nullptr)
-	{
-		if (EquippedWeapon->IsActorBeingDestroyed())
-		{
-			ClearLocalEquippedWeaponPresentation();
-			return;
-		}
-
-		if (ACharacter* OwnerCharacter = GetOwningCharacter())
-		{
-			EquippedWeapon->EnterEquippedState(OwnerCharacter);
-		}
-	}
-
-	if (APlayerCharacter* Pawn = Cast<APlayerCharacter>(GetOwner()))
-	{
-		Pawn->RefreshFirstPersonPresentation();
-	}
-}
-
-void UShooterWeaponEquipmentComponent::UninitializeForPawn()
-{
-	AShooterWeaponEquipmentActor* WeaponToClear = EquippedWeapon;
-	ClearLocalEquippedWeaponPresentation(WeaponToClear);
-
-	if (AActor* OwnerActor = GetOwner(); OwnerActor != nullptr && OwnerActor->HasAuthority())
-	{
-		if (WeaponToClear != nullptr)
-		{
-			WeaponToClear->Destroy();
-		}
-		EquippedWeapon = nullptr;
-		EquippedItemId = INDEX_NONE;
-	}
-}
-
-ACharacter* UShooterWeaponEquipmentComponent::GetOwningCharacter() const
-{
-	return Cast<ACharacter>(GetOwner());
-}
-
-UShooterInventoryComponent* UShooterWeaponEquipmentComponent::GetOwningInventoryComponent() const
-{
-	const IShooterEquipmentInterface* EquipmentOwner = Cast<IShooterEquipmentInterface>(GetOwner());
-	return EquipmentOwner != nullptr ? EquipmentOwner->GetShooterInventoryComponent() : nullptr;
-}
-
-bool UShooterWeaponEquipmentComponent::IsEquipmentInteractionBlocked() const
-{
-	// Pawn initialization can precede InProgress; equipment follows life state, not match phase.
-	const IShooterCombatInterface* CombatOwner = Cast<IShooterCombatInterface>(GetOwner());
-	if (CombatOwner == nullptr)
-	{
-		return true;
-	}
-
-	if (const UAbilitySystemComponent* AbilitySystemComponent = CombatOwner->GetShooterAbilitySystemComponent())
-	{
-		return AbilitySystemComponent->HasMatchingGameplayTag(TAG_State_Dead);
-	}
-
-	return false;
-}
-
-bool UShooterWeaponEquipmentComponent::EquipInventoryItemById(int32 ItemId)
-{
-	AActor* OwnerActor = GetOwner();
-	ACharacter* OwnerCharacter = GetOwningCharacter();
-	UShooterInventoryComponent* InventoryComponent = GetOwningInventoryComponent();
-	if (OwnerActor == nullptr || !OwnerActor->HasAuthority() || OwnerCharacter == nullptr || InventoryComponent == nullptr)
-	{
-		return false;
-	}
-
-	const UShooterWeaponInstance* Weapon = InventoryComponent->FindWeaponByItemId(ItemId);
-	UWeaponDataAsset* WeaponDefinition = Weapon != nullptr ? Weapon->GetDefinition() : nullptr;
-	if (WeaponDefinition == nullptr || WeaponDefinition->EquipmentActorClass == nullptr)
-	{
-		return false;
-	}
-
-	if (EquippedWeapon != nullptr)
-	{
-		DestroyEquippedWeaponActor();
-	}
-
-	EquippedItemId = ItemId;
-	AShooterWeaponEquipmentActor* SpawnedWeapon = SpawnEquippedWeaponActor(*WeaponDefinition);
-	EquippedWeapon = SpawnedWeapon;
-	if (SpawnedWeapon == nullptr)
-	{
-		EquippedItemId = INDEX_NONE;
-		return false;
-	}
-
-	// Record ownership before construction scripts and BeginPlay can call Gameplay.
-	SpawnedWeapon->FinishSpawning(OwnerCharacter->GetActorTransform());
-	if (EquippedWeapon != SpawnedWeapon || EquippedItemId != ItemId)
-	{
-		return false;
-	}
-	if (SpawnedWeapon->IsActorBeingDestroyed())
-	{
-		EquippedWeapon = nullptr;
-		EquippedItemId = INDEX_NONE;
-		return false;
-	}
-
-	SpawnedWeapon->EnterEquippedState(OwnerCharacter);
-	return true;
-}
-
-AShooterWeaponEquipmentActor* UShooterWeaponEquipmentComponent::SpawnEquippedWeaponActor(UWeaponDataAsset& WeaponDefinition)
-{
-	ACharacter* OwnerCharacter = GetOwningCharacter();
-	UWorld* World = GetWorld();
-	if (OwnerCharacter == nullptr || World == nullptr)
+	if (!FireAbilityHandle.IsValid() || ASC.GetAvatarActor() != GetOwner())
 	{
 		return nullptr;
 	}
 
-	AShooterWeaponEquipmentActor* SpawnedWeapon = World->SpawnActorDeferred<AShooterWeaponEquipmentActor>(
-		WeaponDefinition.EquipmentActorClass,
-		OwnerCharacter->GetActorTransform(),
-		OwnerCharacter,
-		OwnerCharacter,
-		ESpawnActorCollisionHandlingMethod::AlwaysSpawn);
-	if (SpawnedWeapon != nullptr)
+	const UShooterWeaponInstance* Weapon = GetEquippedWeaponInstance();
+	const FGameplayAbilitySpec* Spec = ASC.FindAbilitySpecFromHandle(FireAbilityHandle, EConsiderPending::None);
+	if (!Weapon || !Weapon->GetDefinition() || !Spec || !Spec->Ability || Spec->SourceObject.Get() != Weapon)
 	{
-		SpawnedWeapon->InitializeFromDefinition(&WeaponDefinition);
+		return nullptr;
 	}
-
-	return SpawnedWeapon;
+	return Spec;
 }
 
-void UShooterWeaponEquipmentComponent::DestroyEquippedWeaponActor()
+void UShooterWeaponEquipmentComponent::RefreshEquipmentForPawnReady()
 {
-	if (EquippedWeapon != nullptr)
+	APlayerCharacter* Pawn = Cast<APlayerCharacter>(GetOwner());
+	if (!Pawn || !Pawn->GetPawnExtensionComponent()->IsGameplayReady() || Pawn->IsDead())
 	{
-		EquippedWeapon->Destroy();
-		EquippedWeapon = nullptr;
+		return;
+	}
+
+	if (Pawn->HasAuthority() && EquippedItemId == INDEX_NONE)
+	{
+		AShooterPlayerState* PlayerState = Pawn->GetPlayerState<AShooterPlayerState>();
+		if (PlayerState && PlayerState->GetAbilitySystemComponent()->GetAvatarActor() == Pawn)
+		{
+			EquipDefaultWeapon(*Pawn, *PlayerState);
+		}
+	}
+
+	RefreshPresentation();
+}
+
+void UShooterWeaponEquipmentComponent::EquipDefaultWeapon(APlayerCharacter& Pawn, AShooterPlayerState& PlayerState)
+{
+	if (!DefaultWeaponDefinition)
+	{
+		UE_LOG(LogShooterGame, Error, TEXT("%s has no default weapon definition."), *Pawn.GetName());
+		return;
+	}
+
+	UWeaponDataAsset* Secondary = SecondaryWeaponDefinition ? SecondaryWeaponDefinition.Get() : DefaultWeaponDefinition.Get();
+	UShooterWeaponInstance* Weapon = PlayerState.GetInventoryComponent()->InitializeLoadout(Pawn, *DefaultWeaponDefinition, *Secondary);
+	if (!Weapon || !PlayerState.GetFireAbilityClass())
+	{
+		UE_LOG(LogShooterGame, Error, TEXT("Cannot grant Fire for %s."), *Pawn.GetName());
+		return;
+	}
+
+	UAbilitySystemComponent* ASC = PlayerState.GetAbilitySystemComponent();
+	FGameplayAbilitySpec Spec(PlayerState.GetFireAbilityClass(), 1, INDEX_NONE, Weapon);
+	Spec.GetDynamicSpecSourceTags().AddTag(TAG_Input_Fire);
+
+	// GiveAbility can call back into Pawn teardown before it returns.
+	EquippedItemId = Weapon->GetItemId();
+	FireAbilityHandle = Spec.Handle;
+	const FGameplayAbilitySpecHandle Granted = ASC->GiveAbility(Spec);
+	if (FireAbilityHandle != Spec.Handle)
+	{
+		return;
+	}
+	if (!Granted.IsValid() || !ASC->FindAbilitySpecFromHandle(Granted, EConsiderPending::PendingAdd))
+	{
+		FireAbilityHandle = {};
+		EquippedItemId = INDEX_NONE;
+		UE_LOG(LogShooterGame, Error, TEXT("Failed to grant Fire for %s."), *Pawn.GetName());
+	}
+}
+
+void UShooterWeaponEquipmentComponent::UninitializeForPawn(AShooterPlayerState* BoundPlayerState)
+{
+	APlayerCharacter* Pawn = Cast<APlayerCharacter>(GetOwner());
+	if (!Pawn || !Pawn->HasAuthority())
+	{
+		// Clients keep replicated fields intact until the server updates them.
+		ClearLocalEquippedWeaponPresentation(EquippedWeapon);
+		return;
+	}
+
+	const FGameplayAbilitySpecHandle OldHandle = FireAbilityHandle;
+	AShooterWeaponEquipmentActor* OldWeapon = EquippedWeapon;
+	EquippedItemId = INDEX_NONE;
+	FireAbilityHandle = {};
+	EquippedWeapon = nullptr;
+
+	if (BoundPlayerState)
+	{
+		if (OldHandle.IsValid())
+		{
+			BoundPlayerState->GetAbilitySystemComponent()->ClearAbility(OldHandle);
+		}
+		BoundPlayerState->GetInventoryComponent()->ClearLoadoutForPawn(*Pawn);
+	}
+	if (OldWeapon)
+	{
+		OldWeapon->Destroy();
+	}
+}
+
+void UShooterWeaponEquipmentComponent::RefreshPresentation()
+{
+	APlayerCharacter* Pawn = Cast<APlayerCharacter>(GetOwner());
+	if (!Pawn || !Pawn->GetPawnExtensionComponent()->IsGameplayReady() || Pawn->IsDead())
+	{
+		ClearLocalEquippedWeaponPresentation(EquippedWeapon);
+		return;
+	}
+
+	if (Pawn->HasAuthority() && !EquippedWeapon)
+	{
+		const UShooterWeaponInstance* Weapon = GetEquippedWeaponInstance();
+		if (Weapon && Weapon->GetDefinition()->EquipmentActorClass)
+		{
+			SpawnPresentation(*Pawn, *Weapon->GetDefinition());
+		}
+	}
+	if (IsValid(EquippedWeapon) && !EquippedWeapon->IsActorBeingDestroyed())
+	{
+		EquippedWeapon->EnterEquippedState(Pawn);
+	}
+	Pawn->RefreshFirstPersonPresentation();
+}
+
+void UShooterWeaponEquipmentComponent::SpawnPresentation(APlayerCharacter& Pawn, UWeaponDataAsset& Definition)
+{
+	AShooterWeaponEquipmentActor* Actor = GetWorld()->SpawnActorDeferred<AShooterWeaponEquipmentActor>(
+		Definition.EquipmentActorClass, Pawn.GetActorTransform(), &Pawn, &Pawn,
+		ESpawnActorCollisionHandlingMethod::AlwaysSpawn);
+	if (Actor)
+	{
+		EquippedWeapon = Actor;
+		Actor->InitializeFromDefinition(&Definition);
+		Actor->FinishSpawning(Pawn.GetActorTransform());
+		if (EquippedWeapon == Actor && Actor->IsActorBeingDestroyed())
+		{
+			EquippedWeapon = nullptr;
+		}
 	}
 }
 
 void UShooterWeaponEquipmentComponent::ClearLocalEquippedWeaponPresentation(AShooterWeaponEquipmentActor* WeaponToClear)
 {
-	AShooterWeaponEquipmentActor* LocalWeaponToClear = WeaponToClear != nullptr ? WeaponToClear : EquippedWeapon.Get();
-	if (LocalWeaponToClear != nullptr)
+	if (WeaponToClear)
 	{
-		LocalWeaponToClear->DetachFromActor(FDetachmentTransformRules::KeepWorldTransform);
-		LocalWeaponToClear->SetActorHiddenInGame(true);
-		LocalWeaponToClear->SetActorEnableCollision(false);
+		WeaponToClear->DetachFromActor(FDetachmentTransformRules::KeepWorldTransform);
+		WeaponToClear->SetActorHiddenInGame(true);
+		WeaponToClear->SetActorEnableCollision(false);
 	}
-
-	// Client unbinding must retain the server's replicated actor pointer and item id.
 }
 
 void UShooterWeaponEquipmentComponent::OnRep_EquippedWeapon(AShooterWeaponEquipmentActor* OldEquippedWeapon)
 {
-	if (OldEquippedWeapon != nullptr && OldEquippedWeapon != EquippedWeapon)
+	if (OldEquippedWeapon != EquippedWeapon)
 	{
 		ClearLocalEquippedWeaponPresentation(OldEquippedWeapon);
 	}
-
-	if (IsEquipmentInteractionBlocked())
-	{
-		ClearLocalEquippedWeaponPresentation();
-		return;
-	}
-
-	RefreshEquipmentForPawnReady();
+	RefreshPresentation();
 }

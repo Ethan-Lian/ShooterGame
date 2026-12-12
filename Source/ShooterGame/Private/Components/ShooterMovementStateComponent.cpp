@@ -202,10 +202,14 @@ void UShooterMovementStateComponent::InitializeWithAbilitySystem(UAbilitySystemC
 void UShooterMovementStateComponent::UninitializeFromAbilitySystem()
 {
 	RestoreJumpPadAirControl();
-	CancelSprintAbility();
 
 	if (UAbilitySystemComponent* BoundAbilitySystemComponent = AbilitySystemComponent.Get())
 	{
+		if (BoundAbilitySystemComponent->GetAvatarActor() == GetOwner())
+		{
+			CancelSprintAbility();
+		}
+
 		if (MaxWalkSpeedChangedDelegateHandle.IsValid())
 		{
 			BoundAbilitySystemComponent->GetGameplayAttributeValueChangeDelegate(

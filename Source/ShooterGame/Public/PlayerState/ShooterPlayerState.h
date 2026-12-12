@@ -31,6 +31,8 @@ public:
 	// Returns the long-lived logical weapon inventory owned by this player.
 	UShooterInventoryComponent* GetInventoryComponent() const;
 
+	TSubclassOf<UGameplayAbility> GetFireAbilityClass() const { return FireAbilityClass; }
+
 	// Initializes avatar linkage and one-time startup combat state.
 	void InitializeAbilitySystem(AActor* InAvatarActor);
 
@@ -47,7 +49,7 @@ public:
 	double GetControlTimeRemainder() const { return ControlTimeRemainder; }
 
 protected:
-	// Lets Blueprint children override the startup fire ability if needed.
+	// Equipment grants this configured Blueprint class for the equipped instance.
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Shooter|Abilities")
 	TSubclassOf<UGameplayAbility> FireAbilityClass;
 

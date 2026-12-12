@@ -117,13 +117,6 @@ void AShooterPlayerState::GrantStartupAbilitiesIfNeeded()
 		return;
 	}
 
-	if (FireAbilityClass != nullptr)
-	{
-		FGameplayAbilitySpec FireAbilitySpec(FireAbilityClass, 1, INDEX_NONE, this);
-		FireAbilitySpec.GetDynamicSpecSourceTags().AddTag(TAG_Input_Fire);
-		AbilitySystemComponent->GiveAbility(FireAbilitySpec);
-	}
-
 	if (DeathAbilityClass != nullptr)
 	{
 		AbilitySystemComponent->GiveAbility(FGameplayAbilitySpec(DeathAbilityClass, 1, INDEX_NONE, this));

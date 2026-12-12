@@ -1,7 +1,6 @@
 #include "Components/ShooterCombatComponent.h"
 
 #include "AbilitySystemComponent.h"
-#include "AbilitySystem/ShooterAbilitySystemComponent.h"
 #include "AbilitySystem/ShooterGameplayTags.h"
 #include "Components/ShooterWeaponEquipmentComponent.h"
 #include "Components/ShooterMovementStateComponent.h"
@@ -32,7 +31,10 @@ void UShooterCombatComponent::GetLifetimeReplicatedProps(TArray<FLifetimePropert
 
 bool UShooterCombatComponent::StartFireInput()
 {
-	if (bIsFireInputPressed || IsWeaponInteractionBlocked() || IsReloading())
+	UAbilitySystemComponent* ASC = GetOwningAbilitySystemComponent();
+	const UShooterWeaponEquipmentComponent* Equipment = GetOwningWeaponEquipmentComponent();
+	if (bIsFireInputPressed || IsWeaponInteractionBlocked() || IsReloading()
+		|| !ASC || !Equipment || !Equipment->GetReadyFireSpec(*ASC))
 	{
 		return false;
 	}
@@ -46,15 +48,17 @@ bool UShooterCombatComponent::StartFireInput()
 		}
 	}
 	// Cancelling sprint can synchronously uninitialize this Pawn through GAS callbacks.
-	if (!bIsFireInputPressed || IsWeaponInteractionBlocked())
+	const FGameplayAbilitySpec* Spec = Equipment->GetReadyFireSpec(*ASC);
+	if (!bIsFireInputPressed || IsWeaponInteractionBlocked() || IsReloading() || !Spec)
 	{
+		bIsFireInputPressed = false;
 		return false;
 	}
 
 	AActor* OwnerActor = GetOwner();
 	if (OwnerActor != nullptr && OwnerActor->HasAuthority())
 	{
-		HandleFireInputPressed();
+		ASC->TryActivateAbility(Spec->Handle);
 	}
 	else
 	{
@@ -144,16 +148,15 @@ bool UShooterCombatComponent::HandleOwnerDeath()
 	bIsFireInputPressed = false;
 	SetAimInputPressed(false);
 
-	if (UShooterWeaponEquipmentComponent* EquipmentComponent = GetOwningWeaponEquipmentComponent())
-	{
-		EquipmentComponent->HandleOwnerDeath();
-	}
-
 	return bFireInputStopped;
 }
 
 void UShooterCombatComponent::HandleOwnerRespawn()
 {
+	if (!bOwnerDeathHandled)
+	{
+		return;
+	}
 	bOwnerDeathHandled = false;
 	bIsFireInputPressed = false;
 	SetAimInputPressed(false);
@@ -192,31 +195,19 @@ UShooterInventoryComponent* UShooterCombatComponent::GetOwningInventoryComponent
 	return EquipmentOwner != nullptr ? EquipmentOwner->GetShooterInventoryComponent() : nullptr;
 }
 
-void UShooterCombatComponent::HandleFireInputPressed()
-{
-	if (IsWeaponInteractionBlocked() || IsReloading())
-	{
-		return;
-	}
-	UShooterAbilitySystemComponent* ShooterASC = Cast<UShooterAbilitySystemComponent>(GetOwningAbilitySystemComponent());
-	if (ShooterASC == nullptr || ShooterASC->HasMatchingGameplayTag(TAG_State_Dead))
-	{
-		return;
-	}
-
-	ShooterASC->AbilityInputTagPressed(TAG_Input_Fire);
-}
-
 void UShooterCombatComponent::HandleFireInputReleased()
 {
 	bIsFireInputPressed = false;
-	UShooterAbilitySystemComponent* ShooterASC = Cast<UShooterAbilitySystemComponent>(GetOwningAbilitySystemComponent());
-	if (ShooterASC == nullptr)
+	UAbilitySystemComponent* ASC = GetOwningAbilitySystemComponent();
+	const UShooterWeaponEquipmentComponent* Equipment = GetOwningWeaponEquipmentComponent();
+	if (ASC && Equipment)
 	{
-		return;
+		const FGameplayAbilitySpec* Spec = Equipment->GetReadyFireSpec(*ASC);
+		if (Spec && Spec->IsActive())
+		{
+			ASC->CancelAbilityHandle(Spec->Handle);
+		}
 	}
-
-	ShooterASC->AbilityInputTagReleased(TAG_Input_Fire);
 }
 
 void UShooterCombatComponent::SetAimInputPressed(bool bNewIsAiming)

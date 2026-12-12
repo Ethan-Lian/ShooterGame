@@ -99,9 +99,6 @@ private:
 	// Resolves the component that owns the equipped weapon and equip/drop logic.
 	UShooterWeaponEquipmentComponent* GetOwningWeaponEquipmentComponent() const;
 
-	// Activates the startup fire ability on the authority path.
-	void HandleFireInputPressed();
-
 	// Cancels the fire ability on the authority path.
 	void HandleFireInputReleased();
 

@@ -1,7 +1,9 @@
 #include "Components/ShooterInventoryComponent.h"
 
+#include "Engine/World.h"
+#include "GameFramework/Pawn.h"
+#include "GameFramework/PlayerState.h"
 #include "Net/UnrealNetwork.h"
-#include "Weapon/ShooterWeaponEquipmentActor.h"
 #include "Weapon/ShooterWeaponInstance.h"
 #include "Weapon/WeaponDataAsset.h"
 
@@ -24,44 +26,50 @@ const UShooterWeaponInstance* UShooterInventoryComponent::FindWeaponByItemId(int
 	return Index != INDEX_NONE ? WeaponInstances[Index].Get() : nullptr;
 }
 
-const UShooterWeaponInstance* UShooterInventoryComponent::GetDefaultWeaponInstance() const
+UShooterWeaponInstance* UShooterInventoryComponent::InitializeLoadout(
+	APawn& Pawn, UWeaponDataAsset& Primary, UWeaponDataAsset& Secondary)
 {
-	return WeaponInstances.IsEmpty() ? nullptr : WeaponInstances[0].Get();
-}
-
-bool UShooterInventoryComponent::AddWeaponFromDefinition(UWeaponDataAsset* WeaponDefinition, int32& OutItemId)
-{
-	OutItemId = INDEX_NONE;
-	if (GetOwner() == nullptr || !GetOwner()->HasAuthority() || WeaponDefinition == nullptr
-		|| WeaponDefinition->EquipmentActorClass == nullptr || !WeaponInstances.IsEmpty())
+	if (!GetOwner()->HasAuthority() || Pawn.GetPlayerState() != GetOwner())
 	{
-		return false;
+		return nullptr;
 	}
 
+	if (LoadoutPawn != FObjectKey(&Pawn))
+	{
+		ResetLoadout();
+		LoadoutPawn = FObjectKey(&Pawn);
+		AddWeapon(Primary);
+		AddWeapon(Secondary);
+		GetOwner()->ForceNetUpdate();
+	}
+	return WeaponInstances[0];
+}
+
+void UShooterInventoryComponent::AddWeapon(UWeaponDataAsset& Definition)
+{
 	UShooterWeaponInstance* Weapon = NewObject<UShooterWeaponInstance>(this);
-	Weapon->Initialize(NextItemId++, *WeaponDefinition);
+	Weapon->Initialize(NextItemId++, Definition);
 	WeaponInstances.Add(Weapon);
 	AddReplicatedSubObject(Weapon, COND_OwnerOnly);
-	OutItemId = Weapon->GetItemId();
-	return true;
 }
 
-bool UShooterInventoryComponent::RemoveWeaponByItemId(int32 ItemId)
+void UShooterInventoryComponent::ClearLoadoutForPawn(const APawn& Pawn)
 {
-	if (GetOwner() == nullptr || !GetOwner()->HasAuthority())
+	if (GetOwner()->HasAuthority() && LoadoutPawn == FObjectKey(&Pawn))
 	{
-		return false;
+		ResetLoadout();
+		GetOwner()->ForceNetUpdate();
 	}
+}
 
-	const int32 Index = FindWeaponIndexByItemId(ItemId);
-	if (Index == INDEX_NONE)
+void UShooterInventoryComponent::ResetLoadout()
+{
+	for (UShooterWeaponInstance* Weapon : WeaponInstances)
 	{
-		return false;
+		RemoveReplicatedSubObject(Weapon);
 	}
-
-	RemoveReplicatedSubObject(WeaponInstances[Index].Get());
-	WeaponInstances.RemoveAt(Index);
-	return true;
+	WeaponInstances.Reset();
+	LoadoutPawn = FObjectKey();
 }
 
 int32 UShooterInventoryComponent::FindWeaponIndexByItemId(int32 ItemId) const
@@ -77,10 +85,10 @@ int32 UShooterInventoryComponent::FindWeaponIndexByItemId(int32 ItemId) const
 	});
 }
 
-bool UShooterInventoryComponent::ConsumeMagazineRound(int32 ItemId)
+bool UShooterInventoryComponent::TryCommitShot(UShooterWeaponInstance& Weapon)
 {
-	const int32 Index = FindWeaponIndexByItemId(ItemId);
-	if (!GetOwner()->HasAuthority() || Index == INDEX_NONE || !WeaponInstances[Index]->ConsumeMagazineRound())
+	if (!GetOwner()->HasAuthority() || !WeaponInstances.Contains(&Weapon)
+		|| !Weapon.TryCommitShot(GetWorld()->GetTimeSeconds()))
 	{
 		return false;
 	}

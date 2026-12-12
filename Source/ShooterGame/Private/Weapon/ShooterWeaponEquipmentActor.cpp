@@ -91,7 +91,7 @@ void AShooterWeaponEquipmentActor::OnRep_WeaponDefinition()
 	{
 		if (UShooterWeaponEquipmentComponent* Equipment = EquipmentOwner->GetShooterWeaponEquipmentComponent())
 		{
-			Equipment->RefreshEquipmentForPawnReady();
+			Equipment->RefreshPresentation();
 		}
 	}
 }

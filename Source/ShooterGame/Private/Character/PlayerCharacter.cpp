@@ -354,16 +354,6 @@ void APlayerCharacter::ApplyDeathPresentation()
 	}
 	RefreshFirstPersonPresentation();
 
-	if (CombatComponent != nullptr)
-	{
-		CombatComponent->HandleOwnerDeath();
-	}
-
-	if (MovementStateComponent != nullptr)
-	{
-		MovementStateComponent->HandleOwnerDeath();
-	}
-
 	// An airborne victim keeps gravity and capsule floor collision until landing.
 	bUseControllerRotationYaw = false;
 	ConsumeMovementInputVector();
@@ -466,11 +456,6 @@ void APlayerCharacter::RestoreAlivePresentation()
 		{
 			AnimInstance->Montage_Stop(0.1f, DeathMontage);
 		}
-	}
-
-	if (CombatComponent != nullptr)
-	{
-		CombatComponent->HandleOwnerRespawn();
 	}
 
 	if (UCharacterMovementComponent* MovementComponent = GetCharacterMovement())

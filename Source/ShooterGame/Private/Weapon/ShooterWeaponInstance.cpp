@@ -18,14 +18,15 @@ void UShooterWeaponInstance::Initialize(int32 InItemId, UWeaponDataAsset& InDefi
 	CurrentMagazineAmmo = InDefinition.AmmoConfig.MagazineSize;
 }
 
-bool UShooterWeaponInstance::ConsumeMagazineRound()
+bool UShooterWeaponInstance::TryCommitShot(double Now)
 {
-	if (CurrentMagazineAmmo <= 0)
+	if (CurrentMagazineAmmo <= 0 || Now < NextAllowedFireTime)
 	{
 		return false;
 	}
 
 	--CurrentMagazineAmmo;
+	NextAllowedFireTime = Now + Definition->FireConfig.FireInterval;
 	return true;
 }
 

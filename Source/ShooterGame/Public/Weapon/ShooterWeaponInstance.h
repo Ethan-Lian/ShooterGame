@@ -16,6 +16,9 @@ public:
 	UWeaponDataAsset* GetDefinition() const { return Definition; }
 	int32 GetCurrentMagazineAmmo() const { return CurrentMagazineAmmo; }
 
+	// Server game time. A release or reload does not reset this deadline.
+	double GetRemainingFireDelay(double Now) const { return FMath::Max(0.0, NextAllowedFireTime - Now); }
+
 	virtual bool IsSupportedForNetworking() const override { return true; }
 	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
 
@@ -23,9 +26,11 @@ private:
 	friend class UShooterInventoryComponent;
 
 	void Initialize(int32 InItemId, UWeaponDataAsset& InDefinition);
-	bool ConsumeMagazineRound();
+	bool TryCommitShot(double Now);
 	bool CanReload() const;
 	bool ReloadMagazine();
+
+	double NextAllowedFireTime = 0.0;
 
 	UPROPERTY(Replicated, VisibleInstanceOnly, Category = "Weapon")
 	int32 ItemId = INDEX_NONE;

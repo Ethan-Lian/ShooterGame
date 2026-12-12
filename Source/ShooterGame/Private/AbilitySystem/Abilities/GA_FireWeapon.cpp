@@ -6,16 +6,14 @@
 #include "Components/ShooterWeaponEquipmentComponent.h"
 #include "GameFramework/Controller.h"
 #include "GameFramework/Pawn.h"
-#include "Interfaces/ShooterEquipmentInterface.h"
 #include "Weapon/ShooterWeaponEquipmentActor.h"
 #include "Weapon/ShooterWeaponInstance.h"
 #include "Weapon/WeaponDataAsset.h"
 #include "ShooterGame.h"
 #include "Engine/World.h"
-#include "Interfaces/ShooterCombatInterface.h"
 #include "Components/ShooterCombatComponent.h"
 #include "Components/ShooterInventoryComponent.h"
-#include "GameplayCueManager.h"
+#include "Character/PlayerCharacter.h"
 #include "AbilitySystem/Attributes/CombatAttributeSet.h"
 #include "Controller/ShooterPlayerController.h"
 
@@ -132,12 +130,11 @@ void UGA_FireWeapon::ActivateAbility(
 	const FGameplayAbilityActivationInfo ActivationInfo,
 	const FGameplayEventData* TriggerEventData)
 {
+	const uint32 Started = ++ActivationSerial;
 	Super::ActivateAbility(Handle, ActorInfo, ActivationInfo, TriggerEventData);
-
-	float FireInterval = 0.f;
-	if (FireSingleShot(FireInterval) && IsActive())
+	if (IsActive() && ActivationSerial == Started)
 	{
-		QueueNextShot(FireInterval);
+		TryFire(EShotTrigger::Press);
 	}
 }
 
@@ -157,91 +154,82 @@ void UGA_FireWeapon::EndAbility(
 	Super::EndAbility(Handle, ActorInfo, ActivationInfo, bReplicateEndAbility, bWasCancelled);
 }
 
-bool UGA_FireWeapon::CommitFireShot()
+void UGA_FireWeapon::TryFire(EShotTrigger Trigger)
 {
-	CostGameplayEffectClass = FireCostGameplayEffectClass;
-	CooldownGameplayEffectClass = FireCooldownGameplayEffectClass;
-
-	FGameplayTagContainer FailureTags;
-	if (!CommitAbility(CurrentSpecHandle, CurrentActorInfo, CurrentActivationInfo, &FailureTags))
+	APlayerCharacter* Pawn = Cast<APlayerCharacter>(GetAvatarActorFromActorInfo());
+	UAbilitySystemComponent* ASC = GetAbilitySystemComponentFromActorInfo();
+	UShooterWeaponInstance* Weapon = Cast<UShooterWeaponInstance>(GetCurrentSourceObject());
+	const UWeaponDataAsset* Definition = Weapon ? Weapon->GetDefinition() : nullptr;
+	if (!Pawn || !ASC || !Definition || !Definition->FireConfig.DamageEffectClass
+		|| !FMath::IsFinite(Definition->FireConfig.FireInterval) || Definition->FireConfig.FireInterval <= 0.f)
 	{
 		CancelAbility(CurrentSpecHandle, CurrentActorInfo, CurrentActivationInfo, true);
-		return false;
+		return;
 	}
 
-	return true;
-}
-
-bool UGA_FireWeapon::FireSingleShot(float& OutFireInterval)
-{
-	APawn* ShooterPawn = Cast<APawn>(GetAvatarActorFromActorInfo());
-	const IShooterEquipmentInterface* EquipmentOwner = Cast<IShooterEquipmentInterface>(ShooterPawn);
-	const UShooterWeaponEquipmentComponent* Equipment = EquipmentOwner != nullptr ? EquipmentOwner->GetShooterWeaponEquipmentComponent() : nullptr;
-	UShooterInventoryComponent* Inventory = EquipmentOwner != nullptr ? EquipmentOwner->GetShooterInventoryComponent() : nullptr;
-	const UShooterWeaponInstance* Weapon = Equipment != nullptr ? Equipment->GetEquippedWeaponInstance() : nullptr;
-	const UWeaponDataAsset* WeaponDefinition = Weapon != nullptr ? Weapon->GetDefinition() : nullptr;
-	AShooterWeaponEquipmentActor* EquippedWeaponActor = Equipment != nullptr ? Equipment->GetEquippedWeapon() : nullptr;
-	UAbilitySystemComponent* SourceAbilitySystem = GetAbilitySystemComponentFromActorInfo();
-	if (ShooterPawn == nullptr
-		|| WeaponDefinition == nullptr
-		|| EquippedWeaponActor == nullptr
-		|| EquippedWeaponActor->GetWeaponDefinition() != WeaponDefinition
-		|| SourceAbilitySystem == nullptr)
+	const UShooterWeaponEquipmentComponent* Equipment = Pawn->GetWeaponEquipmentComponent();
+	const UShooterCombatComponent* Combat = Pawn->GetCombatComponent();
+	UShooterInventoryComponent* Inventory = Pawn->GetInventoryComponent();
+	const auto CanFire = [&]()
+	{
+		const FGameplayAbilitySpec* Spec = Equipment->GetReadyFireSpec(*ASC);
+		return Spec && Spec->Handle == CurrentSpecHandle && Spec->SourceObject.Get() == Weapon
+			&& Combat->IsFireInputPressed() && !Combat->IsWeaponInteractionBlocked() && !Combat->IsReloading();
+	};
+	if (!CanFire() || Weapon->GetCurrentMagazineAmmo() <= 0)
 	{
 		CancelAbility(CurrentSpecHandle, CurrentActorInfo, CurrentActivationInfo, true);
-		return false;
+		return;
 	}
 
-	const int32 ItemId = Weapon->GetItemId();
-	const FWeaponFireConfig& FireConfig = WeaponDefinition->FireConfig;
-	if (FireConfig.DamageEffectClass == nullptr)
+	const double Remaining = Weapon->GetRemainingFireDelay(GetWorld()->GetTimeSeconds());
+	if (Remaining > 0.0)
 	{
-		UE_LOG(LogShooterGame, Warning, TEXT("%s cannot fire because its weapon config is incomplete."), *ShooterPawn->GetName());
-		CancelAbility(CurrentSpecHandle, CurrentActorInfo, CurrentActivationInfo, true);
-		return false;
-	}
-
-	const IShooterCombatInterface* CombatOwner = Cast<IShooterCombatInterface>(ShooterPawn);
-	const UShooterCombatComponent* Combat = CombatOwner != nullptr ? CombatOwner->GetShooterCombatComponent() : nullptr;
-	if (Weapon->GetCurrentMagazineAmmo() <= 0 || (Combat != nullptr && (Combat->IsWeaponInteractionBlocked() || Combat->IsReloading())))
-	{
-		CancelAbility(CurrentSpecHandle, CurrentActorInfo, CurrentActivationInfo, true);
-		return false;
-	}
-	if (!CommitFireShot())
-	{
-		return false;
-	}
-	// Commit can invoke GAS callbacks. Resolve the weapon by id again when consuming ammo.
-	if (!IsActive() || GetAvatarActorFromActorInfo() != ShooterPawn
-		|| Equipment->GetEquippedItemId() != ItemId || Equipment->GetEquippedWeapon() != EquippedWeaponActor
-		|| (Combat != nullptr && (Combat->IsWeaponInteractionBlocked() || Combat->IsReloading()))
-		|| !Inventory->ConsumeMagazineRound(ItemId))
-	{
-		if (IsActive())
+		// Only an already accepted hold may wait for the deadline.
+		if (Trigger == EShotTrigger::Repeat)
+		{
+			QueueNextShot(static_cast<float>(Remaining));
+		}
+		else
 		{
 			CancelAbility(CurrentSpecHandle, CurrentActorInfo, CurrentActivationInfo, true);
 		}
-		return false;
+		return;
 	}
 
-	const FTransform MuzzleTransform = EquippedWeaponActor->GetMuzzleTransform();
-	OutFireInterval = FireConfig.FireInterval;
+	const uint32 Started = ActivationSerial;
+	CostGameplayEffectClass = FireCostGameplayEffectClass;
+	CooldownGameplayEffectClass = FireCooldownGameplayEffectClass;
+	const bool bCommitted = CommitAbility(CurrentSpecHandle, CurrentActorInfo, CurrentActivationInfo);
+	if (!IsActive() || ActivationSerial != Started)
+	{
+		return;
+	}
 
-	FireHitscanShot(ShooterPawn, EquippedWeaponActor, SourceAbilitySystem, FireConfig, MuzzleTransform);
-	return true;
+	// GAS callbacks can change possession, equipment or match state.
+	if (!bCommitted || !CanFire() || !Inventory->TryCommitShot(*Weapon))
+	{
+		CancelAbility(CurrentSpecHandle, CurrentActorInfo, CurrentActivationInfo, true);
+		return;
+	}
+
+	AShooterWeaponEquipmentActor* Presentation = Equipment->GetEquippedWeapon();
+	FireHitscanShot(Pawn, IsValid(Presentation) ? Presentation : nullptr, ASC, Definition->FireConfig);
+	if (!IsActive() || ActivationSerial != Started)
+	{
+		return;
+	}
+	if (!CanFire() || Weapon->GetCurrentMagazineAmmo() == 0)
+	{
+		EndAbility(CurrentSpecHandle, CurrentActorInfo, CurrentActivationInfo, true, false);
+		return;
+	}
+	QueueNextShot(static_cast<float>(Weapon->GetRemainingFireDelay(GetWorld()->GetTimeSeconds())));
 }
 
 void UGA_FireWeapon::QueueNextShot(float FireInterval)
 {
-	if (FireDelayTask != nullptr)
-	{
-		FireDelayTask->EndTask();
-		FireDelayTask = nullptr;
-	}
-
-	FireDelayTask = UAbilityTask_WaitDelay::WaitDelay(this, FMath::Max(0.01f, FireInterval));
-
+	FireDelayTask = UAbilityTask_WaitDelay::WaitDelay(this, FireInterval);
 	if (FireDelayTask == nullptr)
 	{
 		CancelAbility(CurrentSpecHandle, CurrentActorInfo, CurrentActivationInfo, true);
@@ -256,10 +244,8 @@ void UGA_FireWeapon::FireHitscanShot(
 	APawn* ShooterPawn,
 	AShooterWeaponEquipmentActor* EquippedWeaponActor,
 	UAbilitySystemComponent* SourceAbilitySystem,
-	const FWeaponFireConfig& FireConfig,
-	const FTransform& MuzzleTransform)
+	const FWeaponFireConfig& FireConfig)
 {
-	// 1.Line Trace to collect hitResult
 	const UWorld* World = GetWorld();
 	if (World == nullptr || ShooterPawn == nullptr || SourceAbilitySystem == nullptr)
 	{
@@ -277,10 +263,11 @@ void UGA_FireWeapon::FireHitscanShot(
 		*World, *ShooterPawn, *Controller, EquippedWeaponActor,
 		FireConfig.AimTraceDistance, Hit);
 
-	// 2.Broadcast fire cue
-	ExecuteFireCue(ShooterPawn, EquippedWeaponActor, SourceAbilitySystem, MuzzleTransform.GetLocation());
+	if (EquippedWeaponActor)
+	{
+		ExecuteFireCue(ShooterPawn, EquippedWeaponActor, SourceAbilitySystem, EquippedWeaponActor->GetMuzzleTransform().GetLocation());
+	}
 
-	// 3.Resolve HitResults
 	if (bHit)
 	{
 		ResolveWeaponHit(*ShooterPawn, EquippedWeaponActor, *SourceAbilitySystem, FireConfig, Hit);
@@ -309,11 +296,5 @@ void UGA_FireWeapon::ExecuteFireCue(
 void UGA_FireWeapon::HandleRepeatedFire()
 {
 	FireDelayTask = nullptr;
-
-	float FireInterval = 0.f;
-
-	if (FireSingleShot(FireInterval) && IsActive())
-	{
-		QueueNextShot(FireInterval);
-	}
+	TryFire(EShotTrigger::Repeat);
 }

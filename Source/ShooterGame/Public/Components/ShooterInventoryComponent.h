@@ -1,8 +1,10 @@
 #pragma once
 
 #include "Components/ActorComponent.h"
+#include "UObject/ObjectKey.h"
 #include "ShooterInventoryComponent.generated.h"
 
+class APawn;
 class UShooterWeaponInstance;
 class UWeaponDataAsset;
 
@@ -17,17 +19,20 @@ public:
 	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
 
 	const UShooterWeaponInstance* FindWeaponByItemId(int32 ItemId) const;
-	const UShooterWeaponInstance* GetDefaultWeaponInstance() const;
 
-	// Grants the single default weapon with default ammo on the server.
-	bool AddWeaponFromDefinition(UWeaponDataAsset* WeaponDefinition, int32& OutItemId);
-	bool RemoveWeaponByItemId(int32 ItemId);
+	// Returns the primary slot. Repeated initialization preserves both instances.
+	UShooterWeaponInstance* InitializeLoadout(APawn& Pawn, UWeaponDataAsset& Primary, UWeaponDataAsset& Secondary);
+	void ClearLoadoutForPawn(const APawn& Pawn);
 
-	bool ConsumeMagazineRound(int32 ItemId);
+	bool TryCommitShot(UShooterWeaponInstance& Weapon);
 	bool CanReload(int32 ItemId) const;
 	bool ReloadMagazine(int32 ItemId);
 
 private:
+	void AddWeapon(UWeaponDataAsset& Definition);
+	void ResetLoadout();
+	FObjectKey LoadoutPawn;
+
 	int32 FindWeaponIndexByItemId(int32 ItemId) const;
 
 	UPROPERTY(Replicated, VisibleInstanceOnly, Category = "Shooter|Inventory")

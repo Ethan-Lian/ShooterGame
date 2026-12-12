@@ -57,6 +57,7 @@ private:
 	void UnbindDeathStateTag();
 	void SetInitState(EShooterPawnInitState NewState);
 
+	void RefreshPawnLifeState();
 	void HandleDeathStateTagChanged(const FGameplayTag Tag, int32 NewCount);
 
 	EShooterPawnInitState InitState = EShooterPawnInitState::Spawned;
