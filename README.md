@@ -1,6 +1,6 @@
 # ShooterGame
 
-基于 Unreal Engine 5.9 开发的多人第三人称射击项目，聚焦 **服务端权威战斗、GAS 状态管理及 Pawn 生命周期一致性**。
+基于 Unreal Engine 5.9 开发的多人射击项目，聚焦 **服务端权威战斗、GAS 状态管理及 Pawn 生命周期一致性**。
 
 比赛运行在 Dedicated Server 上，当前配置支持 2–4 人。玩家按独占据点的时间得分，服务器负责命中判定、重生、结算和自动换局。
 
@@ -31,7 +31,9 @@ PlayerState 持有 ASC、属性与 Inventory，Character 作为当前 Avatar，P
 
 同一条命有两个独立的 WeaponInstance。切回原槽保留弹量和射速期限，重新授予开火、瞄准和换弹能力。实例只向拥有者复制，其他玩家可见装备外观、瞄准姿态和换弹动画。
 
-[双端验证与面试演示](docs/systems/combat-validation.md)记录了 UE 5.9 单进程 Dedicated PIE 下的限速、预测纠正和换局数据。当前服务端按处理请求时的视点判定命中，未实现延迟补偿。
+[双端 PIE 验证记录](docs/systems/combat-validation.md)记录了 UE 5.9 单进程 Dedicated PIE 下的限速、预测纠正和换局数据。当前服务端按处理请求时的视点判定命中，未实现延迟补偿。
+
+追踪一次开火可以从 [GA_FireWeapon.cpp](Source/ShooterGame/Private/AbilitySystem/Abilities/GA_FireWeapon.cpp) 的 `PredictShot` 开始。服务端在 `ProcessShotRequest` 处理请求，由 [WeaponInstance](Source/ShooterGame/Private/Weapon/ShooterWeaponInstance.cpp) 的 `TryCommitShot` 检查弹量和射速期限。客户端收到 `ReceiveShotSnapshot` 回执后校正预测。一次按住期间，服务器最多暂存一条提前到达的后续请求。
 
 **3. 多人会话**
 
@@ -61,6 +63,6 @@ HUD 展示血量、弹药、准星、据点状态、比赛剩余时间及结算�
 
 - [架构总览](docs/arch/architecture.md)
 - [Pawn 生命周期](docs/systems/pawn-lifecycle.md)
-- [武器与战斗](docs/systems/weapon-combat.md)
+- [武器与战斗](docs/systems/weapon-combat.md) · [双端 PIE 验证记录](docs/systems/combat-validation.md)
 - [联机流程](docs/systems/multiplayer-session.md)
 - [比赛生命周期](docs/systems/match-lifecycle.md) · [据点计分](docs/systems/control-point-scoring.md)
