@@ -1,44 +1,25 @@
 # 比赛生命周期
 
-## 阶段与计时
+[GameMode](../../Source/ShooterGame/Private/GameMode/ShooterGameMode.cpp) 执行规则，[GameState](../../Source/ShooterGame/Private/GameState/ShooterGameState.cpp) 同步比赛状态。服务器默认加载 `GameLevel`。
 
-GameMode 决定规则，GameState 复制阶段和截止时间，沿用 UE MatchState。
+| 阶段 | 服务器行为 |
+| --- | --- |
+| 等待 | 仅 Dedicated Server 可开局。至少 2 人，不超过 [MaxPlayers](../../Config/DefaultGame.ini)（当前 4）。所有玩家完成旅行，有效玩家数与登录人数一致，正式出生点充足。 |
+| 开局 | 随机分配互不重复的出生点，重置积分和结果，发布结束时间。同局重生复用分配的出生点。 |
+| 进行 | `IsMatchGameplayAllowed()` 要求比赛进行中、已设置截止时间且剩余时间大于零。开火、换弹、冲刺和重生都受此限制。 |
+| 结算 | 结清[据点积分](control-point-scoring.md)，生成排名，停止战斗、移动和重生，再发布最终结果。 |
+| 换局 | 结算后 10 秒，若仍处于 `WaitingPostMatch` 且结果已确认，服务器自动请求通过 Seamless Travel 重开当前地图。下一局重新检查开局条件。 |
 
-```text
-WaitingToStart → InProgress → WaitingPostMatch → LeavingMap
-```
+[GameMode 默认值](../../Source/ShooterGame/Public/GameMode/ShooterGameMode.h)为每局 180 秒、[重生](pawn-lifecycle.md)延迟 3 秒。蓝图可覆盖这两个值。
 
-- `ReadyToStartMatch` 要求处于 WaitingToStart、1–4 人、`NumTravellingPlayers == 0`，实际参赛 Controller 数与 NumPlayers 一致，正式 PlayerStart 不少于人数。
-- `HandleMatchHasStarted` 先分配出生点，再调用父类出生流程；随后设置截止时间，清零积分、据点余数和结果，启动计分。
-- 默认一局 180 秒，截止时间为服务器当前时间加 MatchDuration。到期后 `ReadyToEndMatch` 触发 [结算](match-results.md)。
-- 剩余时间为 `Max(0, MatchEndServerTime - GetServerWorldTimeSeconds())`，客户端只显示，不决定结束。
-- `IsMatchGameplayAllowed` 要求 InProgress、截止时间有效且未到期；开火、换弹、Sprint 和重生都走这个条件。
+## 单进程 PIE 换局
 
-开始前关闭加入见 [联机流程](multiplayer-session.md)，下一局的对象重建见 [比赛重开](match-restart.md)。
+在 UE 5.9 中开启 `net.AllowPIESeamlessTravel 1` 后，客户端可能先于专服载入目标地图。引擎的 `UNetConnection::UpdateLevelVisibility` 在旅行中缓存可见性消息，同时执行当前世界的校验。过渡地图可能还没有目标子关卡，带 `UEDPIE_0_` 前缀的临时包也没有同名磁盘文件，因而可能触发 `MissingLevelPackage`。
 
-## 出生与重生
+[PlayerController](../../Source/ShooterGame/Private/Controller/ShooterPlayerController.cpp) 在 `NotifyLoadedWorld` 的中途通知中检查同进程的 PIE 专服。若专服仍在换图，客户端通过 `SetSeamlessTravelMidpointPause` 停在过渡地图，等专服完成旅行后继续。等待随过渡世界失效而结束。该逻辑仅编入编辑器，保留引擎包校验。分进程和打包环境没有这项同步。
 
-- 每局开始前收集非 spectator-only、非 inactive 玩家和正式 PlayerStart，排除 PIE 的 Play From Here 点。
-- Fisher-Yates 打乱出生点，每人分配不同的 `Controller.StartSpot`；本局死亡复用，重开重新抽。
-- 死亡后等 3 秒，UnPossess 并销毁旧 Pawn，重置战斗状态，再 RestartPlayer。身体绑定见 [Pawn 生命周期](pawn-lifecycle.md)。
-- GameMode 按 weak Controller 保存重生 Timer；替换请求、Logout、EndPlay 和比赛结束时清理，回调再检查动作许可与当前 Pawn。
-- 地图出生点不足就继续等待；固定出生点不保证生成碰撞调整后的坐标完全相同。
+## 客户端显示
 
-## HUD
-
-`UShooterMatchWidget` 初始化时刷新，此后每帧读取当前 GameState，不缓存跨 World 引用。
-阶段和截止时间可能分开到达，`HasMatchEndTime` 为 false 时显示同步中。
-
-布局在 `WBP_MatchStatus`，C++ 更新数据；结算界面见 [比赛结算](match-results.md)。
-
-## 代码入口
-
-- [ShooterGameMode.cpp](../../Source/ShooterGame/Private/GameMode/ShooterGameMode.cpp)：开局条件、出生分配、计时和重生。
-- [ShooterGameState.cpp](../../Source/ShooterGame/Private/GameState/ShooterGameState.cpp)：复制状态和动作许可。
-- [ShooterMatchWidget.cpp](../../Source/ShooterGame/Private/HUD/ShooterMatchWidget.cpp)：比赛 HUD。
-
-## 踩坑/变更
-
-- 开局条件只检查，不在 `ReadyToStartMatch` 里随机或分配出生点。
-- 无缝旅行会清空远端连接的 ClientWorldPackageName，加载等待用引擎旅行人数，不用地图名。
-- 从游戏地图直接启动多窗口 PIE 可能逐个登录、提前开局；原成员一起进局走大厅旅行。
+- 倒计时取服务器截止时间减服务器当前时间，最低为零。比赛结束由服务器决定。
+- 结算状态可能先于排名到达。HUD 等待 `bIsFinalized` 后展示快照。
+- 积分降序，同分按 PlayerId 升序排列。最高分并列者均获胜，包括全员零分。结算后玩家离开不改变快照。

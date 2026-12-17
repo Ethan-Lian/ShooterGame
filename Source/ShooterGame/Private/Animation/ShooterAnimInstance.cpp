@@ -23,6 +23,8 @@ void UShooterAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 	if (PlayerCharacter == nullptr)
 	{
 		GroundSpeed = 0.f;
+		MovementDirection = 0.f;
+		VerticalSpeed = 0.f;
 		bIsInAir = false;
 		bIsAiming = false;
 		bIsEquipped = false;
@@ -35,6 +37,8 @@ void UShooterAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 	if (MovementComponent == nullptr)
 	{
 		GroundSpeed = 0.f;
+		MovementDirection = 0.f;
+		VerticalSpeed = 0.f;
 		bIsInAir = false;
 		bIsAiming = false;
 		bIsEquipped = false;
@@ -44,7 +48,13 @@ void UShooterAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 	}
 
 	const FVector Velocity = PlayerCharacter->GetVelocity();
-	GroundSpeed = FVector(Velocity.X, Velocity.Y, 0.f).Size();
+	GroundSpeed = Velocity.Size2D();
+	VerticalSpeed = Velocity.Z;
+	if (GroundSpeed > 3.f)
+	{
+		const FVector LocalVelocity = PlayerCharacter->GetActorRotation().UnrotateVector(Velocity);
+		MovementDirection = FMath::RadiansToDegrees(FMath::Atan2(LocalVelocity.Y, LocalVelocity.X));
+	}
 	bIsInAir = MovementComponent->IsFalling();
 	bIsAiming = PlayerCharacter->IsAiming();
 	bIsEquipped = PlayerCharacter->IsEquipped();

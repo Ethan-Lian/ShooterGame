@@ -3,11 +3,12 @@
 #include "Character/PlayerCharacter.h"
 #include "Components/Border.h"
 #include "Components/ShooterCombatComponent.h"
-#include "Components/ShooterInventoryComponent.h"
 #include "Components/ShooterPawnExtensionComponent.h"
 #include "Components/ShooterWeaponEquipmentComponent.h"
 #include "Components/TextBlock.h"
+#include "HUD/ShooterHUDStyle.h"
 #include "ShooterGame.h"
+#include "Weapon/ShooterWeaponInstance.h"
 
 void UShooterAmmoWidget::NativeConstruct()
 {
@@ -21,6 +22,11 @@ void UShooterAmmoWidget::NativeConstruct()
 		return;
 	}
 
+	AmmoPanel->SetBrushColor(FLinearColor::Transparent);
+	ShooterHUDStyle::StyleText(AmmoCountText, 36, TEXT("Bold"));
+	ShooterHUDStyle::StyleText(ReloadHintText, 12, TEXT("Bold"), ShooterHUDStyle::Cyan);
+	AmmoCountText->SetJustification(ETextJustify::Right);
+	ReloadHintText->SetJustification(ETextJustify::Right);
 	RefreshAmmoDisplay();
 }
 
@@ -41,10 +47,10 @@ void UShooterAmmoWidget::RefreshAmmoDisplay()
 	const UShooterPawnExtensionComponent* Extension = Pawn != nullptr ? Pawn->GetPawnExtensionComponent() : nullptr;
 	const UShooterCombatComponent* Combat = Pawn != nullptr ? Pawn->GetCombatComponent() : nullptr;
 	const UShooterWeaponEquipmentComponent* Equipment = Pawn != nullptr ? Pawn->GetWeaponEquipmentComponent() : nullptr;
-	const FWeaponInventoryEntry* Entry = Equipment != nullptr ? Equipment->GetEquippedInventoryEntry() : nullptr;
+	const UShooterWeaponInstance* Weapon = Equipment != nullptr ? Equipment->GetEquippedWeaponInstance() : nullptr;
 	const bool bShowAmmo = Extension != nullptr && Extension->IsGameplayReady()
 		&& Combat != nullptr && !Combat->IsWeaponInteractionBlocked()
-		&& Entry != nullptr && Entry->IsValid();
+		&& Weapon != nullptr && Weapon->GetDefinition() != nullptr;
 
 	// Hide only the panel so polling continues while possession/replication catches up.
 	AmmoPanel->SetVisibility(bShowAmmo ? ESlateVisibility::SelfHitTestInvisible : ESlateVisibility::Collapsed);
@@ -54,15 +60,16 @@ void UShooterAmmoWidget::RefreshAmmoDisplay()
 	}
 
 	const bool bReloading = Combat->IsReloading();
-	const bool bEmpty = Entry->CurrentMagazineAmmo == 0;
-	const FLinearColor AmmoColor = bEmpty ? FLinearColor(1.f, 0.3f, 0.25f) : FLinearColor::White;
+	const int32 MagazineAmmo = Equipment->GetDisplayAmmo(*Weapon);
+	const bool bEmpty = MagazineAmmo == 0;
+	const FLinearColor AmmoColor = bEmpty ? ShooterHUDStyle::Danger : ShooterHUDStyle::White;
 	AmmoCountText->SetText(FText::Format(
-		NSLOCTEXT("ShooterHUD", "InfiniteReserveAmmo", "{0} / \u221e"), FText::AsNumber(Entry->CurrentMagazineAmmo)));
+		NSLOCTEXT("ShooterHUD", "InfiniteReserveAmmo", "{0} / \u221e"), FText::AsNumber(MagazineAmmo)));
 	AmmoCountText->SetColorAndOpacity(FSlateColor(AmmoColor));
 
 	ReloadHintText->SetVisibility(bReloading || bEmpty ? ESlateVisibility::SelfHitTestInvisible : ESlateVisibility::Hidden);
 	ReloadHintText->SetText(bReloading
 		? NSLOCTEXT("ShooterHUD", "Reloading", "RELOADING...")
 		: NSLOCTEXT("ShooterHUD", "ReloadHint", "R  RELOAD"));
-	ReloadHintText->SetColorAndOpacity(FSlateColor(bReloading ? FLinearColor(0.5f, 0.9f, 1.f) : AmmoColor));
+	ReloadHintText->SetColorAndOpacity(FSlateColor(bReloading ? ShooterHUDStyle::Cyan : AmmoColor));
 }

@@ -1,48 +1,15 @@
 # 据点计分
 
-地图放一个 `AShooterControlPoint`。服务器统计独占时间，整秒加分，争夺时暂停。
+**独占累计满 1 秒得 1 分。** 争夺期间暂停，未满 1 秒的余量归原玩家，下次独占时累加。局末不进位，新局清零。
 
-## 数据
+| 区域内有效玩家数 | 据点状态 | 计分 |
+| --- | --- | --- |
+| 0 | 空闲 | 无 |
+| 1 | 独占 | 计入该玩家 |
+| ≥ 2 | 争夺 | 暂停 |
 
-| 位置 | 保存内容 |
-| --- | --- |
-| ControlPoint | Capsule 重叠候选的 weak set |
-| GameMode | 当前计时玩家、上次结算时间、一个计分 Timer |
-| PlayerState | 原生 Score、个人不足一秒的 ControlTimeRemainder |
-| GameState | Empty / Held / Contested 和独占者快照 |
+[ControlPoint](../../Source/ShooterGame/Private/Gameplay/ShooterControlPoint.cpp) 只跟踪角色 Capsule 的重叠。玩家须持有当前 Pawn，具备 Controller，已进入 `GameplayReady` 且存活。按 PlayerState 去重。
 
-`EvaluateOccupancy` 只认当前、已 Possess、GameplayReady 且存活的 Pawn，按 PlayerState 去重。零人 Empty，一人 Held，多人 Contested。
+[GameMode](../../Source/ShooterGame/Private/GameMode/ShooterGameMode.cpp) 在占领者变化、死亡、离开或比赛结束时，先结算上一段独占时间，再更新计分对象。结算时刻取服务器当前时间和比赛截止时间的较小值。
 
-## 结算
-
-```text
-Overlap / 死亡 / Logout / Pawn EndPlay / 重生完成 / 计分 Timer
-  → RefreshControlPointScoring
-  → 裁剪服务器时间到比赛截止时间
-  → EvaluateOccupancy → ChangeScoringPlayer
-  → 先给旧玩家结账，再切换计时玩家
-  → 发布快照，安排下一整秒或截止时间的 Timer
-```
-
-- Timer 只唤醒，实际加分按服务器时间差计算，不按回调次数加分。
-- `AddControlTime` 把新增时长与个人余数相加，向下取整增加 Score，余数留给下次。
-- 暂停、死亡、重生不清个人余数；新一局统一重置。比赛截止时不足一秒不进位。
-- 旧玩家刚死亡或离开，也要结清此前的独占时间；当前状态不能抹掉已发生的占用。
-- 据点 BeginPlay 补读已有重叠；RestartPlayer 完成后再刷新，避免 Spawn Overlap 早于 Possess。
-- 比赛结束前结清最后一段时间并清 Timer，结束顺序见 [比赛结算](match-results.md)。
-
-## 碰撞
-
-CaptureVolume 为 QueryOnly，只与 Pawn Overlap，且只收角色 Capsule。
-使用独立 `ControlPoint` Object Channel（ECC_GameTraceChannel1），配置见 [DefaultEngine.ini](../../Config/DefaultEngine.ini)。武器查询见 [武器与战斗](weapon-combat.md)。
-
-## 代码入口
-
-- [ShooterControlPoint.cpp](../../Source/ShooterGame/Private/Gameplay/ShooterControlPoint.cpp)：候选维护和占用判断。
-- [ShooterGameMode.cpp](../../Source/ShooterGame/Private/GameMode/ShooterGameMode.cpp)：计时和切换结算对象。
-- [ShooterPlayerState.cpp](../../Source/ShooterGame/Private/PlayerState/ShooterPlayerState.cpp)：整秒积分与余数。
-
-## 踩坑/变更
-
-- 检测体积曾挡住武器 Object Type 射线；改为独立通道，单改 Visibility / Camera 为 Ignore 无效，联机射击仍待复测。
-- ControlPoint 通道默认响应保留 Overlap；若改为 Ignore，必须同时配置 Pawn 的响应。
+[PlayerState](../../Source/ShooterGame/Private/PlayerState/ShooterPlayerState.cpp) 保存个人积分和余量。例如同一玩家先后独占 0.7 秒和 0.6 秒，中间经过争夺，最终得 1 分并保留 0.3 秒。

@@ -14,6 +14,8 @@
 
 AShooterPlayerState::AShooterPlayerState()
 {
+	bReplicateUsingRegisteredSubObjectList = true;
+
 	// PlayerState defaults to a low update rate, which makes replicated attributes feel delayed.
 	SetNetUpdateFrequency(100.f);
 
@@ -113,13 +115,6 @@ void AShooterPlayerState::GrantStartupAbilitiesIfNeeded()
 	if (bStartupAbilitiesGranted || AbilitySystemComponent == nullptr)
 	{
 		return;
-	}
-
-	if (FireAbilityClass != nullptr)
-	{
-		FGameplayAbilitySpec FireAbilitySpec(FireAbilityClass, 1, INDEX_NONE, this);
-		FireAbilitySpec.GetDynamicSpecSourceTags().AddTag(TAG_Input_Fire);
-		AbilitySystemComponent->GiveAbility(FireAbilitySpec);
 	}
 
 	if (DeathAbilityClass != nullptr)

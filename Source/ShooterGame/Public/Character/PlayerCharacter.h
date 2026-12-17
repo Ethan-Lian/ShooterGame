@@ -20,10 +20,14 @@ class UShooterInventoryComponent;
 class UShooterMovementStateComponent;
 class UShooterWeaponEquipmentComponent;
 class UShooterPawnExtensionComponent;
+class UShooterFirstPersonPresentationComponent;
 class USpringArmComponent;
 class USkeletalMeshComponent;
 class UAnimSequence;
 class UStaticMeshComponent;
+class UNiagaraSystem;
+class USoundBase;
+class USoundAttenuation;
 struct FGameplayEventData;
 struct FMinimalViewInfo;
 
@@ -33,22 +37,21 @@ class SHOOTERGAME_API APlayerCharacter : public ACharacter, public IAbilitySyste
 	GENERATED_BODY()
 
 	friend class UShooterPawnExtensionComponent;
+	friend class UShooterFirstPersonPresentationComponent;
 
 public:
 	APlayerCharacter();
 	virtual void Tick(float DeltaSeconds) override;
+	virtual void FellOutOfWorld(const UDamageType& DamageType) override;
 	virtual FVector GetPawnViewLocation() const override;
 	virtual void CalcCamera(float DeltaTime, FMinimalViewInfo& OutResult) override;
 	virtual void OnStartCrouch(float HalfHeightAdjust, float ScaledHalfHeightAdjust) override;
 	virtual void OnEndCrouch(float HalfHeightAdjust, float ScaledHalfHeightAdjust) override;
 
-	// Local view feedback. Damage traces continue to use the world weapon.
-	void PlayFirstPersonFire();
-	void PlayFirstPersonReload(float ElapsedSeconds);
-	void StopFirstPersonReload();
+	// Refreshes local view visibility after equipment or ownership changes.
 	void RefreshFirstPersonPresentation();
-	float GetReloadDuration() const;
 	USkeletalMeshComponent* GetFirstPersonWeapon() const { return FirstPersonWeapon; }
+	UShooterFirstPersonPresentationComponent* GetFirstPersonPresentationComponent() const { return FirstPersonPresentationComponent; }
 
 	// Applies camera-relative movement input coming from the owning controller.
 	UFUNCTION(BlueprintCallable, Category = "Player|Movement")
@@ -63,9 +66,6 @@ public:
 
 	// Returns the combat ASC through the avatar combat interface.
 	virtual UAbilitySystemComponent* GetShooterAbilitySystemComponent() const override;
-
-	// Lets APawn's controller-change notification drive Extension initialization.
-	virtual void PossessedBy(AController* NewController) override;
 
 	// Initializes ASC actor info on clients once PlayerState replicates in.
 	virtual void OnRep_PlayerState() override;
@@ -102,14 +102,10 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Player|Combat")
 	UShooterInventoryComponent* GetInventoryComponent() const;
 
-	// Returns the logical inventory through the equipment interface.
-	virtual UShooterInventoryComponent* GetShooterInventoryComponent() const override;
-
-	// Returns the component that owns fire/aim state and combat blocking rules.
+	// Reads weapon tags and exposes combat blocking rules.
 	UFUNCTION(BlueprintPure, Category = "Player|Combat")
 	UShooterCombatComponent* GetCombatComponent() const { return CombatComponent; }
 
-	// Returns the component that owns fire/aim state through the combat interface.
 	virtual UShooterCombatComponent* GetShooterCombatComponent() const override { return CombatComponent; }
 
 	// Returns the component that owns sprint input state and movement-speed attributes.
@@ -142,12 +138,6 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Player|Combat")
 	bool IsDead() const;
 
-	// Applies the local movement-facing rules that match the combat aim state.
-	void HandleAimStateChanged(bool bIsNowAiming);
-
-	// Applies aim presentation through the combat interface.
-	virtual void HandleShooterAimStateChanged(bool bIsNowAiming) override;
-
 protected:
 	// Binds health delegates once components are ready.
 	virtual void BeginPlay() override;
@@ -156,6 +146,22 @@ protected:
 	// Optional animation montage played once when this pawn enters the dead state.
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Player|Death")
 	TObjectPtr<UAnimMontage> DeathMontage;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Player|Death")
+	TObjectPtr<UNiagaraSystem> DeathBurstEffect;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Player|Death")
+	TObjectPtr<UNiagaraSystem> DeathLandingEffect;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Player|Death")
+	TObjectPtr<USoundBase> DeathLandingSound;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Player|Death")
+	TObjectPtr<USoundAttenuation> DeathSoundAttenuation;
+
+	// Sequence time, so the impact follows the montage's playback rate.
+	UPROPERTY(EditDefaultsOnly, Category = "Player|Death", meta = (ClampMin = "0.0"))
+	float DeathImpactAnimationTime = 1.05f;
 private:
 	UPROPERTY(VisibleAnywhere, Category = "Player|FirstPerson")
 	TObjectPtr<USkeletalMeshComponent> FirstPersonArms;
@@ -165,6 +171,9 @@ private:
 
 	UPROPERTY(VisibleAnywhere, Category = "Player|FirstPerson")
 	TObjectPtr<UStaticMeshComponent> FirstPersonMagazine;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Player|FirstPerson", meta = (AllowPrivateAccess = "true"))
+	TObjectPtr<UShooterFirstPersonPresentationComponent> FirstPersonPresentationComponent;
 
 	UPROPERTY(EditDefaultsOnly, Category = "Player|FirstPerson")
 	TObjectPtr<UAnimMontage> FirstPersonFireMontage;
@@ -190,12 +199,17 @@ private:
 	UPROPERTY(EditDefaultsOnly, Category = "Player|FirstPerson")
 	FTransform FirstPersonWeaponTransform;
 
-	FVector ViewMeshLocation = FVector::ZeroVector;
-	FVector2D LookSway = FVector2D::ZeroVector;
-	float WeaponRecoil = 0.f;
-	float CameraRecoil = 0.f;
-	float AppliedCameraRecoil = 0.f;
-	float AimBlend = 0.f;
+	UPROPERTY(EditDefaultsOnly, Category = "Player|FirstPerson|Recoil", meta = (ClampMin = "0.0"))
+	float WeaponRecoilPerShot = 2.8f;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Player|FirstPerson|Recoil", meta = (ClampMin = "0.0"))
+	float AimedWeaponRecoilPerShot = 1.8f;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Player|FirstPerson|Recoil", meta = (ClampMin = "0.0"))
+	float CameraRecoilPerShot = 1.35f;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Player|FirstPerson|Recoil", meta = (ClampMin = "0.0"))
+	float AimedCameraRecoilPerShot = 0.8f;
 
 	// Cancels the capsule/eye-height step, then decays toward the actual stance.
 	float CrouchCameraOffset = 0.f;
@@ -246,6 +260,9 @@ private:
 
 	// Plays the configured death montage if the mesh has an animation instance.
 	void PlayDeathMontage();
+	void UpdateDeathPresentation();
+	void PlayDeathLandingEffects();
+	void CalcDeathCamera(FMinimalViewInfo& OutResult) const;
 
 	// Called by PawnExtension when the ASC dead tag changes.
 	void ApplyDeathPresentation();
@@ -261,5 +278,11 @@ private:
 
 	// Prevents death presentation from running more than once per pawn.
 	bool bDeathHandled = false;
+	bool bDeathGrounded = false;
+	bool bDeathImpactPlayed = false;
+	float DeathStartedTime = 0.f;
+	float DeathCameraStartFOV = 100.f;
+	FVector DeathCameraStartLocation = FVector::ZeroVector;
+	FRotator DeathCameraStartRotation = FRotator::ZeroRotator;
 
 };

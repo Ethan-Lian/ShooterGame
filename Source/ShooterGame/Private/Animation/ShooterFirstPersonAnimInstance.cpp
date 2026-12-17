@@ -3,5 +3,6 @@
 void UShooterFirstPersonAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 {
 	Super::NativeUpdateAnimation(DeltaSeconds);
-	bIsMoving = GroundSpeed > 10.f;
+	bIsMoving = !bIsInAir && GroundSpeed > 10.f;
+	bIsSprinting = !bIsInAir && bIsSprinting;
 }

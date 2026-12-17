@@ -1,6 +1,6 @@
 #include "HUD/ShooterMatchResultsWidget.h"
 
-#include "Components/Button.h"
+#include "Blueprint/WidgetTree.h"
 #include "Components/TextBlock.h"
 #include "Components/VerticalBox.h"
 #include "Components/VerticalBoxSlot.h"
@@ -11,6 +11,9 @@
 #include "GameFramework/PlayerState.h"
 #include "GameState/ShooterGameState.h"
 #include "HUD/ShooterMatchResultRowWidget.h"
+#include "HUD/ShooterHUDStyle.h"
+#include "HUD/ShooterHUD.h"
+#include "InputCoreTypes.h"
 #include "ShooterGame.h"
 
 UShooterMatchResultsWidget::UShooterMatchResultsWidget(const FObjectInitializer& ObjectInitializer)
@@ -22,72 +25,46 @@ UShooterMatchResultsWidget::UShooterMatchResultsWidget(const FObjectInitializer&
 void UShooterMatchResultsWidget::NativeConstruct()
 {
 	Super::NativeConstruct();
-	PlayAgainButton->OnClicked.AddUniqueDynamic(this, &ThisClass::HandlePlayAgainClicked);
-	RefreshPlayAgainState();
+
+	ShooterHUDStyle::StyleText(ResultsTitleText, 34, TEXT("Bold"));
+	ShooterHUDStyle::StyleText(ResultsSubtitleText, 14, TEXT("Regular"));
+	ShooterHUDStyle::StyleText(ResultsStatusText, 14, TEXT("Regular"));
+	ShooterHUDStyle::StyleText(HostStatusText, 12, TEXT("Regular"));
+	RefreshNextMatchStatus();
 }
 
-void UShooterMatchResultsWidget::NativeDestruct()
+FReply UShooterMatchResultsWidget::NativeOnPreviewKeyDown(const FGeometry& InGeometry, const FKeyEvent& InKeyEvent)
 {
-	PlayAgainButton->OnClicked.RemoveDynamic(this, &ThisClass::HandlePlayAgainClicked);
-	Super::NativeDestruct();
+	if (InKeyEvent.GetKey() == EKeys::Escape)
+	{
+		if (!InKeyEvent.IsRepeat())
+		{
+			if (AShooterPlayerController* Controller = GetOwningPlayer<AShooterPlayerController>())
+			{
+				if (AShooterHUD* HUD = Controller->GetHUD<AShooterHUD>())
+				{
+					HUD->ToggleSettings();
+				}
+			}
+		}
+		return FReply::Handled();
+	}
+	return Super::NativeOnPreviewKeyDown(InGeometry, InKeyEvent);
 }
 
-void UShooterMatchResultsWidget::RefreshPlayAgainState()
+void UShooterMatchResultsWidget::RefreshNextMatchStatus()
 {
-	const AShooterPlayerController* Controller = GetOwningPlayer<AShooterPlayerController>();
 	const AShooterGameState* State = GetWorld()->GetGameState<AShooterGameState>();
-	const bool bIsHost = Controller != nullptr && Controller->HasAuthority() && Controller->IsLocalPlayerController();
 	const bool bLeavingMap = State != nullptr && State->GetMatchPhase() == MatchState::LeavingMap;
-	const bool bCanRestart = State != nullptr && State->GetMatchPhase() == MatchState::WaitingPostMatch
-		&& State->GetMatchResults().bIsFinalized;
 
-	PlayAgainButton->SetVisibility(bIsHost ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
-	PlayAgainButton->SetIsEnabled(bIsHost && bCanRestart);
-
-	FText Status;
-	if (bLeavingMap)
-	{
-		Status = NSLOCTEXT("ShooterMatch", "RestartLoading", "Loading the next match...");
-	}
-	else if (!bIsHost)
-	{
-		Status = NSLOCTEXT("ShooterMatch", "WaitingForHost", "Waiting for the host");
-	}
-	else if (!PlayAgainError.IsEmpty())
-	{
-		Status = PlayAgainError;
-	}
-	else
-	{
-		Status = bCanRestart
-			? NSLOCTEXT("ShooterMatch", "HostCanRestart", "Play again when you are ready")
-			: NSLOCTEXT("ShooterMatch", "HostWaitingForResults", "Waiting for final scores...");
-	}
-	HostStatusText->SetText(Status);
-}
-
-void UShooterMatchResultsWidget::HandlePlayAgainClicked()
-{
-	AShooterPlayerController* Controller = GetOwningPlayer<AShooterPlayerController>();
-	if (Controller == nullptr)
-	{
-		return;
-	}
-
-	// Prepare local presentation before travel can invoke external callbacks.
-	PlayAgainError = FText::GetEmpty();
-	PlayAgainButton->SetIsEnabled(false);
-	HostStatusText->SetText(NSLOCTEXT("ShooterMatch", "RestartLoading", "Loading the next match..."));
-	if (!Controller->RequestPlayAgain())
-	{
-		PlayAgainError = NSLOCTEXT("ShooterMatch", "RestartRejected", "Could not restart the match. Try again.");
-		RefreshPlayAgainState();
-	}
+	HostStatusText->SetText(bLeavingMap
+		? NSLOCTEXT("ShooterMatch", "RestartLoading", "Loading the next match...")
+		: NSLOCTEXT("ShooterMatch", "WaitingForNextMatch", "Waiting for the next match..."));
 }
 
 void UShooterMatchResultsWidget::ShowPendingResults()
 {
-	RefreshPlayAgainState();
+	RefreshNextMatchStatus();
 	ResultsTitleText->SetText(NSLOCTEXT("ShooterMatch", "MatchComplete", "MATCH COMPLETE"));
 	ResultsSubtitleText->SetText(NSLOCTEXT("ShooterMatch", "SyncingResults", "Synchronizing final scores"));
 	ResultsStatusText->SetVisibility(ESlateVisibility::SelfHitTestInvisible);
@@ -97,7 +74,7 @@ void UShooterMatchResultsWidget::ShowPendingResults()
 void UShooterMatchResultsWidget::ShowResults(const FShooterMatchResults& Results)
 {
 	// MatchState can change while the cached result rows remain identical.
-	RefreshPlayAgainState();
+	RefreshNextMatchStatus();
 	const APlayerState* LocalPlayerState = GetOwningPlayerState();
 	const int32 LocalPlayerId = LocalPlayerState != nullptr ? LocalPlayerState->GetPlayerId() : INDEX_NONE;
 	if (bHasRenderedResults && RenderedRows == Results.PlayersResultRows && RenderedLocalPlayerId == LocalPlayerId)
@@ -124,6 +101,14 @@ void UShooterMatchResultsWidget::ShowResults(const FShooterMatchResults& Results
 		WinnerCount += Result.bIsWinner ? 1 : 0;
 		bLocalPlayerWon |= bIsLocalPlayer && Result.bIsWinner;
 	}
+
+	UTextBlock* MusicCredit = WidgetTree->ConstructWidget<UTextBlock>();
+	MusicCredit->SetText(FText::FromString(TEXT("Music: Pixelland - Kevin MacLeod (incompetech.com)\n"
+		"CC BY 4.0: https://creativecommons.org/licenses/by/4.0/ | Edited for looping")));
+	ShooterHUDStyle::StyleText(MusicCredit, 10, TEXT("Regular"), FLinearColor(0.53f, 0.64f, 0.73f));
+	MusicCredit->SetAutoWrapText(true);
+	UVerticalBoxSlot* CreditSlot = ResultsRows->AddChildToVerticalBox(MusicCredit);
+	CreditSlot->SetPadding(FMargin(0.f, 8.f, 0.f, 0.f));
 
 	FText Title = NSLOCTEXT("ShooterMatch", "MatchComplete", "MATCH COMPLETE");
 	if (bLocalPlayerWon)

@@ -2,64 +2,63 @@
 
 #include "CoreMinimal.h"
 #include "Blueprint/UserWidget.h"
-#include "LobbyInviteSubsystem.h"
 #include "MultiplayerSessionFlowSubsystem.h"
+#include "TimerManager.h"
 #include "LobbyInvitePanelWidget.generated.h"
 
 class UButton;
 class UPanelWidget;
 class UTextBlock;
-class ULobbyFriendRowWidget;
+class UTexture2D;
+class APlayerState;
 
 UCLASS(Abstract)
 class MULTIPLAYERSESSION_API ULobbyInvitePanelWidget : public UUserWidget
 {
 	GENERATED_BODY()
 
-public:
-	UFUNCTION(BlueprintCallable, Category = "Multiplayer Sessions|Lobby Invite")
-	void RefreshFriends();
-
 protected:
 	virtual void NativeConstruct() override;
 	virtual void NativeDestruct() override;
-
-	UPROPERTY(EditDefaultsOnly, Category = "Multiplayer Sessions|Lobby Invite")
-	TSubclassOf<ULobbyFriendRowWidget> FriendRowWidgetClass;
 
 	UPROPERTY(meta = (BindWidget))
 	TObjectPtr<UTextBlock> StatusText;
 	UPROPERTY(meta = (BindWidget))
 	TObjectPtr<UTextBlock> RoomStatusText;
 	UPROPERTY(meta = (BindWidget))
-	TObjectPtr<UTextBlock> FriendCountText;
+	TObjectPtr<UPanelWidget> MemberList;
 	UPROPERTY(meta = (BindWidget))
-	TObjectPtr<UTextBlock> EmptyText;
-	UPROPERTY(meta = (BindWidget))
-	TObjectPtr<UPanelWidget> FriendList;
-	UPROPERTY(meta = (BindWidget))
-	TObjectPtr<UButton> RefreshButton;
-	UPROPERTY(meta = (BindWidget))
+	TObjectPtr<UButton> InviteButton;
+	// The existing widget asset contains this button. Only the DS starts a match.
+	UPROPERTY(meta = (BindWidgetOptional))
 	TObjectPtr<UButton> StartButton;
 	UPROPERTY(meta = (BindWidget))
 	TObjectPtr<UButton> LeaveButton;
 
+	// Shared decorative portraits, independent of the player's Steam profile image.
+	UPROPERTY(EditDefaultsOnly, Category = "Lobby|Appearance")
+	TObjectPtr<UTexture2D> MemberPortrait;
+	UPROPERTY(EditDefaultsOnly, Category = "Lobby|Appearance")
+	TObjectPtr<UTexture2D> EmptyPortrait;
+
 private:
 	UFUNCTION()
-	void HandleStartClicked();
+	void HandleInviteClicked();
 	UFUNCTION()
 	void HandleLeaveClicked();
 	UFUNCTION()
-	void HandleFriendsListUpdated(const TArray<FSteamFriendInviteEntry>& Friends);
-	UFUNCTION()
-	void HandleInviteStatusChanged(FText Message);
-	UFUNCTION()
 	void HandleFlowStateChanged(EMultiplayerSessionFlowState State, FText Error);
 
+	void RefreshMembers();
+	void AddMemberSeat(const APlayerState* Player);
 	void UpdateActions();
 
 	UPROPERTY(Transient)
-	TObjectPtr<ULobbyInviteSubsystem> Invites;
-	UPROPERTY(Transient)
 	TObjectPtr<UMultiplayerSessionFlowSubsystem> Flow;
+
+	FTimerHandle MemberRefreshTimer;
+	TArray<TWeakObjectPtr<APlayerState>> CachedMembers;
+	TArray<FString> CachedMemberNames;
+	TWeakObjectPtr<APlayerState> CachedLocalPlayer;
+	int32 CachedCapacity = -1;
 };

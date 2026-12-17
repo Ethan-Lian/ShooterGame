@@ -4,6 +4,7 @@
 #include "Components/Border.h"
 #include "GameFramework/PlayerController.h"
 #include "HUD/ShooterHUD.h"
+#include "HUD/ShooterHUDStyle.h"
 #include "HUD/ShooterMatchResultsWidget.h"
 #include "Engine/World.h"
 #include "GameFramework/GameMode.h"
@@ -24,6 +25,17 @@ void UShooterMatchWidget::NativeConstruct()
 		return;
 	}
 
+	MatchPanel->SetBrushColor(FLinearColor::Transparent);
+	ShooterHUDStyle::StyleText(MatchPhaseText, 11, TEXT("Bold"));
+	ShooterHUDStyle::StyleText(MatchTimeText, 30, TEXT("Bold"));
+	ShooterHUDStyle::StyleText(ControlPointText, 12, TEXT("Bold"));
+	ShooterHUDStyle::StyleText(PlayerScoreText, 16, TEXT("Bold"), ShooterHUDStyle::Cyan);
+	ShooterHUDStyle::StyleText(LeadingScoreText, 16, TEXT("Bold"), ShooterHUDStyle::Orange);
+	MatchPhaseText->SetJustification(ETextJustify::Center);
+	MatchTimeText->SetJustification(ETextJustify::Center);
+	ControlPointText->SetJustification(ETextJustify::Center);
+	PlayerScoreText->SetJustification(ETextJustify::Center);
+	LeadingScoreText->SetJustification(ETextJustify::Center);
 	ResultsWidget->SetVisibility(ESlateVisibility::Collapsed);
 	RefreshMatchDisplay();
 }
@@ -50,7 +62,7 @@ void UShooterMatchWidget::RefreshMatchDisplay()
 	{
 		if (ShooterGameState->HasMatchEndTime())
 		{
-			PhaseText = NSLOCTEXT("ShooterMatch", "InProgress", "Match in progress");
+			PhaseText = NSLOCTEXT("ShooterMatch", "ControlMode", "CONTROL");
 			const int32 SecondsLeft = FMath::CeilToInt(ShooterGameState->GetRemainingMatchTime());
 			TimeText = FText::FromString(FString::Printf(TEXT("%02d:%02d"), SecondsLeft / 60, SecondsLeft % 60));
 		}
@@ -86,24 +98,42 @@ void UShooterMatchWidget::RefreshControlPointDisplay(const AShooterGameState* Sh
 		return;
 	}
 
-	FText PointText = NSLOCTEXT("ShooterMatch", "PointEmpty", "Point empty");
+	const AShooterPlayerState* PlayerState = GetOwningPlayerState<AShooterPlayerState>();
+	FText PointText = NSLOCTEXT("ShooterMatch", "PointSyncing", "A  /  SYNCING");
+	FLinearColor PointColor = ShooterHUDStyle::White;
 	if (ShooterGameState != nullptr)
 	{
 		const FShooterControlPointState State = ShooterGameState->GetControlPointState();
-		if (State.Status == EShooterControlPointStatus::Held)
+		if (State.bIsInitialized)
 		{
-			PointText = NSLOCTEXT("ShooterMatch", "PointHeld", "Point held");
-		}
-		else if (State.Status == EShooterControlPointStatus::Contested)
-		{
-			PointText = NSLOCTEXT("ShooterMatch", "PointContested", "Point contested - scoring paused");
+			if (State.Status == EShooterControlPointStatus::Held)
+			{
+				PointText = NSLOCTEXT("ShooterMatch", "PointHeld", "A  /  CONTROLLED");
+				if (IsValid(State.SolePlayer.Get()) && IsValid(PlayerState))
+				{
+					const bool bHeldByYou = State.SolePlayer.Get() == PlayerState;
+					PointText = bHeldByYou
+						? NSLOCTEXT("ShooterMatch", "PointHeldByYou", "A  /  CONTROLLED  +1/s")
+						: NSLOCTEXT("ShooterMatch", "PointHeldByOpponent", "A  /  ENEMY CONTROL");
+					PointColor = bHeldByYou ? ShooterHUDStyle::Cyan : ShooterHUDStyle::Orange;
+				}
+			}
+			else if (State.Status == EShooterControlPointStatus::Contested)
+			{
+				PointText = NSLOCTEXT("ShooterMatch", "PointContested", "A  /  CONTESTED  -  SCORING PAUSED");
+				PointColor = ShooterHUDStyle::Warning;
+			}
+			else
+			{
+				PointText = NSLOCTEXT("ShooterMatch", "PointEmpty", "A  /  CAPTURE THE POINT");
+			}
 		}
 	}
 	ControlPointText->SetText(PointText);
+	ControlPointText->SetColorAndOpacity(FSlateColor(PointColor));
 
-	const AShooterPlayerState* PlayerState = GetOwningPlayerState<AShooterPlayerState>();
 	const FText Score = PlayerState != nullptr ? FText::AsNumber(PlayerState->GetScore()) : FText::FromString(TEXT("--"));
-	PlayerScoreText->SetText(FText::Format(NSLOCTEXT("ShooterMatch", "PlayerScore", "Your score: {0}"), Score));
+	PlayerScoreText->SetText(FText::Format(NSLOCTEXT("ShooterMatch", "PlayerScore", "YOU  {0}"), Score));
 
 	int32 LeadingScore = 0;
 	if (ShooterGameState != nullptr)
@@ -116,7 +146,7 @@ void UShooterMatchWidget::RefreshControlPointDisplay(const AShooterGameState* Sh
 			}
 		}
 	}
-	LeadingScoreText->SetText(FText::Format(NSLOCTEXT("ShooterMatch", "LeadingScore", "Leading score: {0}"), FText::AsNumber(LeadingScore)));
+	LeadingScoreText->SetText(FText::Format(NSLOCTEXT("ShooterMatch", "LeadingScore", "BEST  {0}"), FText::AsNumber(LeadingScore)));
 }
 
 void UShooterMatchWidget::RefreshResultsDisplay(const AShooterGameState* State)
@@ -141,6 +171,7 @@ void UShooterMatchWidget::RefreshResultsDisplay(const AShooterGameState* State)
 		if (AShooterHUD* HUD = Controller->GetHUD<AShooterHUD>())
 		{
 			HUD->SetMatchEndedPresentation(bMatchEnded,ResultsWidget);
+			HUD->RefreshMatchAudio(State);
 		}
 	}
 	

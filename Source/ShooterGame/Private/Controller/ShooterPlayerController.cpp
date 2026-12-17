@@ -8,17 +8,72 @@
 #include "Character/PlayerCharacter.h"
 #include "EnhancedInputSubsystems.h"
 #include "Components/ShooterCombatComponent.h"
+#include "Components/ShooterFirstPersonPresentationComponent.h"
 #include "Components/ShooterMovementStateComponent.h"
+#include "Components/ShooterPawnExtensionComponent.h"
+#include "Components/ShooterWeaponEquipmentComponent.h"
 #include "GameFramework/Character.h"
-#include "GameMode/ShooterGameMode.h"
 #include "HUD/ShooterHUD.h"
 #include "Input/ShooterInputConfig.h"
 #include "Input/ShooterInputComponent.h"
 #include "InputActionValue.h"
 #include "InputMappingContext.h"
+#include "InputKeyEventArgs.h"
 #include "Interfaces/ShooterCombatInterface.h"
 #include "ShooterGame.h"
 #include "UObject/ConstructorHelpers.h"
+#include "Camera/PlayerCameraManager.h"
+#include "GameState/ShooterGameState.h"
+#include "TimerManager.h"
+
+#if WITH_EDITOR
+#include "Containers/Ticker.h"
+#include "Engine/Engine.h"
+#include "Engine/World.h"
+
+namespace
+{
+	bool IsPIEServerTravelling()
+	{
+		for (const FWorldContext& Context : GEngine->GetWorldContexts())
+		{
+			if (Context.WorldType == EWorldType::PIE && Context.RunAsDedicated && Context.World())
+			{
+				return Context.World()->IsInSeamlessTravel();
+			}
+		}
+		return false;
+	}
+}
+
+void AShooterPlayerController::NotifyLoadedWorld(FName WorldPackageName, bool bFinalDest)
+{
+	Super::NotifyLoadedWorld(WorldPackageName, bFinalDest);
+	UWorld* World = GetWorld();
+	if (bFinalDest || World->WorldType != EWorldType::PIE || !IsPIEServerTravelling())
+	{
+		return;
+	}
+
+	// UE 5.9 validates visibility even during travel. The server's PIE sublevel names
+	// have no files on disk, so wait for its streaming list before loading ours.
+	World->SetSeamlessTravelMidpointPause(true);
+	UE_LOG(LogShooterGame, Verbose, TEXT("PIE waiting at %s for dedicated server"), *World->GetName());
+	FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateWeakLambda(World, [World](float)
+	{
+		if (!World->IsInSeamlessTravel())
+		{
+			return false;
+		}
+		if (IsPIEServerTravelling())
+		{
+			return true;
+		}
+		World->SetSeamlessTravelMidpointPause(false);
+		return false;
+	}));
+}
+#endif
 
 AShooterPlayerController::AShooterPlayerController()
 {
@@ -102,6 +157,8 @@ void AShooterPlayerController::SetupInputComponent()
 	ShooterInputComponent->BindNativeAction(InputConfig, TAG_Input_Crouch, ETriggerEvent::Started, this, &AShooterPlayerController::HandleCrouchStarted, InputBindHandles);
 	ShooterInputComponent->BindNativeAction(InputConfig, TAG_Input_Crouch, ETriggerEvent::Completed, this, &AShooterPlayerController::HandleCrouchCompleted, InputBindHandles);
 	ShooterInputComponent->BindNativeAction(InputConfig, TAG_Input_Crouch, ETriggerEvent::Canceled, this, &AShooterPlayerController::HandleCrouchCompleted, InputBindHandles);
+	InputComponent->BindKey(EKeys::One, IE_Pressed, this, &AShooterPlayerController::HandleWeaponSlot);
+	InputComponent->BindKey(EKeys::Two, IE_Pressed, this, &AShooterPlayerController::HandleWeaponSlot);
 	ShooterInputComponent->BindAbilityActions(
 		InputConfig,
 		this,
@@ -113,19 +170,174 @@ void AShooterPlayerController::SetupInputComponent()
 void AShooterPlayerController::SetPawn(APawn* InPawn)
 {
 	Super::SetPawn(InPawn);
+	if (IsLocalController() && bDeathViewActive && InPawn != nullptr && InPawn != DeathViewPawn.Get())
+	{
+		ResetDeathView();
+		if (PlayerCameraManager != nullptr)
+		{
+			PlayerCameraManager->StartCameraFade(1.f, 0.f, 0.2f, FLinearColor::Black);
+		}
+	}
 	NotifyHUDObservedPawnChanged();
+}
+
+void AShooterPlayerController::ClientSetHUD_Implementation(TSubclassOf<AHUD> NewHUDClass)
+{
+	Super::ClientSetHUD_Implementation(NewHUDClass);
+
+	// SpawnActor can run HUD BeginPlay before MyHUD is assigned. A HUD created
+	// before the World starts will request its own sync after creating widgets.
+	if (AShooterHUD* ShooterHUD = GetHUD<AShooterHUD>(); ShooterHUD != nullptr && ShooterHUD->HasActorBegunPlay())
+	{
+		NotifyHUDReady(ShooterHUD);
+	}
+}
+
+bool AShooterPlayerController::InputKey(const FInputKeyEventArgs& Params)
+{
+	if (IsLocalController() && Params.Key == EKeys::Escape && Params.Event == IE_Pressed)
+	{
+		if (AShooterHUD* HUD = GetHUD<AShooterHUD>())
+		{
+			HUD->ToggleSettings();
+			return true;
+		}
+	}
+	return Super::InputKey(Params);
+}
+
+void AShooterPlayerController::ClientBeginDeathView_Implementation(APawn* DeadPawn, float RespawnDelay)
+{
+	if (DeadPawn == nullptr || DeadPawn != GetPawn() || RespawnDelay <= 0.3f)
+	{
+		return;
+	}
+	ResetDeathView();
+	bDeathViewActive = true;
+	DeathViewPawn = DeadPawn;
+	GetWorldTimerManager().SetTimer(DeathViewFadeTimer, this,
+		&AShooterPlayerController::FadeOutDeathView, RespawnDelay - 0.25f, false);
+}
+
+void AShooterPlayerController::FadeOutDeathView()
+{
+	const AShooterGameState* State = GetWorld()->GetGameState<AShooterGameState>();
+	if (bDeathViewActive && DeathViewPawn.IsValid() && GetPawn() == DeathViewPawn.Get()
+		&& State != nullptr && State->IsMatchGameplayAllowed() && PlayerCameraManager != nullptr)
+	{
+		PlayerCameraManager->StartCameraFade(0.f, 1.f, 0.2f, FLinearColor::Black, false, true);
+	}
+}
+
+void AShooterPlayerController::ResetDeathView()
+{
+	GetWorldTimerManager().ClearTimer(DeathViewFadeTimer);
+	if (bDeathViewActive && PlayerCameraManager != nullptr)
+	{
+		PlayerCameraManager->StopCameraFade();
+	}
+	bDeathViewActive = false;
+	DeathViewPawn.Reset();
+}
+
+void AShooterPlayerController::EndPlay(const EEndPlayReason::Type EndPlayReason)
+{
+	UnbindObservedPawnReadiness();
+	ResetDeathView();
+	Super::EndPlay(EndPlayReason);
+}
+
+void AShooterPlayerController::ClientConfirmKill_Implementation(const FString& VictimName)
+{
+	if (AShooterHUD* HUD = GetHUD<AShooterHUD>())
+	{
+		HUD->NotifyConfirmedKill(VictimName);
+	}
+}
+
+void AShooterPlayerController::ClientConfirmHit_Implementation(FGameplayAbilitySpecHandle FireHandle)
+{
+	const APlayerCharacter* Shooter = GetPlayerCharacter();
+	const UAbilitySystemComponent* ASC = GetControlledAbilitySystemComponent();
+	if (!Shooter || !ASC || Shooter->IsDead()
+		|| !Shooter->GetWeaponEquipmentComponent()->IsCurrentWeaponSpec(*ASC, FireHandle))
+	{
+		return;
+	}
+	if (AShooterHUD* HUD = GetHUD<AShooterHUD>())
+	{
+		UE_LOG(LogShooterGame, Verbose, TEXT("Hit marker spec=%s"), *FireHandle.ToString());
+		HUD->NotifyConfirmedHit();
+	}
 }
 
 void AShooterPlayerController::NotifyHUDObservedPawnChanged()
 {
 	if (!IsLocalController())
 	{
+		UnbindObservedPawnReadiness();
+		return;
+	}
+
+	APawn* CurrentPawn = GetPawn();
+	APlayerCharacter* PlayerCharacter = Cast<APlayerCharacter>(CurrentPawn);
+	UShooterPawnExtensionComponent* Extension = PlayerCharacter != nullptr
+		? PlayerCharacter->GetPawnExtensionComponent() : nullptr;
+	if (ObservedPawnExtension.Get() != Extension)
+	{
+		UnbindObservedPawnReadiness();
+		ObservedPawnExtension = Extension;
+		if (Extension != nullptr)
+		{
+			PawnReadinessChangedDelegateHandle = Extension->OnGameplayReadyChanged.AddUObject(
+				this, &AShooterPlayerController::HandleObservedPawnReadinessChanged);
+		}
+	}
+
+	if (AShooterHUD* ShooterHUD = GetHUD<AShooterHUD>())
+	{
+		const bool bPawnReady = Extension != nullptr && Extension->GetWorld() == GetWorld()
+			&& Extension->GetOwner() == CurrentPawn && Extension->IsGameplayReady();
+		ShooterHUD->SetObservedPawn(bPawnReady ? CurrentPawn : nullptr);
+	}
+}
+
+void AShooterPlayerController::NotifyHUDReady(AShooterHUD* ReadyHUD)
+{
+	if (IsLocalController() && ReadyHUD != nullptr && ReadyHUD->GetWorld() == GetWorld()
+		&& GetHUD() == ReadyHUD)
+	{
+		NotifyHUDObservedPawnChanged();
+	}
+}
+
+void AShooterPlayerController::UnbindObservedPawnReadiness()
+{
+	if (UShooterPawnExtensionComponent* Extension = ObservedPawnExtension.Get())
+	{
+		if (PawnReadinessChangedDelegateHandle.IsValid())
+		{
+			Extension->OnGameplayReadyChanged.Remove(PawnReadinessChangedDelegateHandle);
+		}
+	}
+	PawnReadinessChangedDelegateHandle.Reset();
+	ObservedPawnExtension.Reset();
+}
+
+void AShooterPlayerController::HandleObservedPawnReadinessChanged(
+	UShooterPawnExtensionComponent* Extension, bool bGameplayReady)
+{
+	APlayerCharacter* CurrentPawn = Cast<APlayerCharacter>(GetPawn());
+	if (!IsLocalController() || Extension == nullptr || Extension != ObservedPawnExtension.Get()
+		|| CurrentPawn == nullptr || Extension->GetOwner() != CurrentPawn
+		|| CurrentPawn->GetController() != this || Extension->GetWorld() != GetWorld())
+	{
 		return;
 	}
 
 	if (AShooterHUD* ShooterHUD = GetHUD<AShooterHUD>())
 	{
-		ShooterHUD->SetObservedPawn(GetPawn());
+		ShooterHUD->SetObservedPawn(bGameplayReady && Extension->IsGameplayReady() ? CurrentPawn : nullptr);
 	}
 }
 
@@ -168,22 +380,19 @@ bool AShooterPlayerController::IsControlledPawnDead() const
 	return AbilitySystemComponent != nullptr && AbilitySystemComponent->HasMatchingGameplayTag(TAG_State_Dead);
 }
 
-bool AShooterPlayerController::RequestPlayAgain()
-{
-	if (!HasAuthority() || !IsLocalPlayerController())
-	{
-		return false;
-	}
-
-	AShooterGameMode* GameMode = GetWorld()->GetAuthGameMode<AShooterGameMode>();
-	return GameMode != nullptr && GameMode->TryRestartMatch(this);
-}
-
 void AShooterPlayerController::ClearMatchInput()
 {
+	ResetDeathView();
 	if (UShooterCombatComponent* Combat = GetControlledCombatComponent())
 	{
 		Combat->HandleMatchEnded();
+	}
+	if (APlayerCharacter* PlayerCharacter = GetPlayerCharacter())
+	{
+		if (UShooterFirstPersonPresentationComponent* Presentation = PlayerCharacter->GetFirstPersonPresentationComponent())
+		{
+			Presentation->StopReloadPresentation();
+		}
 	}
 	if (UShooterMovementStateComponent* Movement = GetControlledMovementStateComponent())
 	{
@@ -195,8 +404,35 @@ void AShooterPlayerController::ClearMatchInput()
 	}
 }
 
+void AShooterPlayerController::ClearHeldGameplayInput()
+{
+	HandleAbilityInputReleased(TAG_Input_Fire);
+	HandleAbilityInputReleased(TAG_Input_Aim);
+	if (UShooterMovementStateComponent* Movement = GetControlledMovementStateComponent())
+	{
+		Movement->StopSprintInput();
+	}
+	HandleMoveCompleted();
+	if (ACharacter* ControlledCharacter = GetControlledCharacter())
+	{
+		ControlledCharacter->ConsumeMovementInputVector();
+		ControlledCharacter->StopJumping();
+		ControlledCharacter->UnCrouch();
+	}
+}
+
+bool AShooterPlayerController::IsGameplayInputBlocked() const
+{
+	const AShooterHUD* HUD = GetHUD<AShooterHUD>();
+	return HUD != nullptr && (HUD->IsSettingsOpen() || HUD->IsMatchEndedPresentation());
+}
+
 void AShooterPlayerController::HandleMove(const FInputActionValue& InputValue)
 {
+	if (IsGameplayInputBlocked())
+	{
+		return;
+	}
 	if (APlayerCharacter* PlayerCharacter = GetPlayerCharacter())
 	{
 		PlayerCharacter->Move(InputValue.Get<FVector2D>());
@@ -213,6 +449,10 @@ void AShooterPlayerController::HandleMoveCompleted()
 
 void AShooterPlayerController::HandleLook(const FInputActionValue& InputValue)
 {
+	if (IsGameplayInputBlocked())
+	{
+		return;
+	}
 	if (APlayerCharacter* PlayerCharacter = GetPlayerCharacter())
 	{
 		PlayerCharacter->Look(InputValue.Get<FVector2D>());
@@ -221,21 +461,17 @@ void AShooterPlayerController::HandleLook(const FInputActionValue& InputValue)
 
 void AShooterPlayerController::HandleAbilityInputPressed(FGameplayTag InputTag)
 {
-	if (InputTag == TAG_Input_Reload)
+	if (IsGameplayInputBlocked())
 	{
-		if (UShooterCombatComponent* Combat = GetControlledCombatComponent())
-		{
-			Combat->StartReloadInput();
-		}
 		return;
 	}
-	if (InputTag == TAG_Input_Fire)
+	if (InputTag == TAG_Input_Fire || InputTag == TAG_Input_Aim)
 	{
-		if (UShooterCombatComponent* CombatComponent = GetControlledCombatComponent())
+		UE_LOG(LogShooterGame, Verbose, TEXT("Pressed %s pawn=%s"), *InputTag.ToString(), *GetNameSafe(GetPawn()));
+		if (UShooterMovementStateComponent* Movement = GetControlledMovementStateComponent())
 		{
-			CombatComponent->StartFireInput();
+			Movement->StopSprintInput();
 		}
-		return;
 	}
 
 	if (InputTag == TAG_Input_Sprint)
@@ -255,15 +491,6 @@ void AShooterPlayerController::HandleAbilityInputPressed(FGameplayTag InputTag)
 
 void AShooterPlayerController::HandleAbilityInputReleased(FGameplayTag InputTag)
 {
-	if (InputTag == TAG_Input_Fire)
-	{
-		if (UShooterCombatComponent* CombatComponent = GetControlledCombatComponent())
-		{
-			CombatComponent->StopFireInput();
-		}
-		return;
-	}
-
 	if (InputTag == TAG_Input_Sprint)
 	{
 		if (UShooterMovementStateComponent* MovementStateComponent = GetControlledMovementStateComponent())
@@ -281,7 +508,7 @@ void AShooterPlayerController::HandleAbilityInputReleased(FGameplayTag InputTag)
 
 void AShooterPlayerController::HandleJumpStarted()
 {
-	if (!IsControlledPawnDead())
+	if (!IsGameplayInputBlocked() && !IsControlledPawnDead())
 	{
 		if (ACharacter* ControlledCharacter = GetControlledCharacter())
 		{
@@ -301,41 +528,30 @@ void AShooterPlayerController::HandleJumpCompleted()
 	}
 }
 
-void AShooterPlayerController::HandleAimStarted()
+void AShooterPlayerController::HandleWeaponSlot(FKey Key)
 {
-	if (IsControlledPawnDead())
+	if (!IsGameplayInputBlocked())
 	{
-		return;
-	}
-
-	if (UShooterMovementStateComponent* MovementStateComponent = GetControlledMovementStateComponent())
-	{
-		if (MovementStateComponent->IsSprinting())
+		if (UShooterAbilitySystemComponent* ASC = GetControlledShooterAbilitySystemComponent())
 		{
-			MovementStateComponent->StopSprintInput();
+			ASC->RequestWeaponSlot(Key == EKeys::One ? 0 : 1);
 		}
 	}
+}
 
-	if (UShooterCombatComponent* CombatComponent = GetControlledCombatComponent())
-	{
-		CombatComponent->StartAimInput();
-	}
+void AShooterPlayerController::HandleAimStarted()
+{
+	HandleAbilityInputPressed(TAG_Input_Aim);
 }
 
 void AShooterPlayerController::HandleAimCompleted()
 {
-	if (!IsControlledPawnDead())
-	{
-		if (UShooterCombatComponent* CombatComponent = GetControlledCombatComponent())
-		{
-			CombatComponent->StopAimInput();
-		}
-	}
+	HandleAbilityInputReleased(TAG_Input_Aim);
 }
 
 void AShooterPlayerController::HandleCrouchStarted()
 {
-	if (IsControlledPawnDead())
+	if (IsGameplayInputBlocked() || IsControlledPawnDead())
 	{
 		return;
 	}

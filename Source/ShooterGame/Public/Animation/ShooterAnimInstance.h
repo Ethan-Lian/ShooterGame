@@ -27,6 +27,14 @@ protected:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Animation|Locomotion")
 	float GroundSpeed = 0.f;
 
+	// Horizontal velocity relative to the actor's facing; retained at rest to avoid turn snaps.
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Animation|Locomotion")
+	float MovementDirection = 0.f;
+
+	// Actual vertical velocity distinguishes takeoff from walking off a ledge.
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Animation|Locomotion")
+	float VerticalSpeed = 0.f;
+
 	// True while the character movement component reports an airborne movement mode.
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Animation|Locomotion")
 	bool bIsInAir = false;

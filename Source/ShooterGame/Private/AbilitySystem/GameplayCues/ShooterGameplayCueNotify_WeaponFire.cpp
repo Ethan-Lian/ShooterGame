@@ -6,6 +6,7 @@
 #include "NiagaraFunctionLibrary.h"
 #include "NiagaraComponent.h"
 #include "ShooterGame.h"
+#include "Components/ShooterFirstPersonPresentationComponent.h"
 #include "Weapon/ShooterWeaponEquipmentActor.h"
 #include "Weapon/WeaponDataAsset.h"
 #include "Character/PlayerCharacter.h"
@@ -18,9 +19,10 @@ UShooterGameplayCueNotify_WeaponFire::UShooterGameplayCueNotify_WeaponFire()
 bool UShooterGameplayCueNotify_WeaponFire::OnExecute_Implementation(AActor* MyTarget, const FGameplayCueParameters& Parameters) const
 {
 	Super::OnExecute_Implementation(MyTarget, Parameters);
-	if (APlayerCharacter* Pawn = Cast<APlayerCharacter>(Parameters.Instigator.Get()))
+	const APlayerCharacter* Shooter = Cast<APlayerCharacter>(Parameters.Instigator.Get());
+	if (!Shooter || Shooter != MyTarget || Shooter->IsDead() || Shooter->GetEquippedWeapon() != Parameters.EffectCauser.Get())
 	{
-		Pawn->PlayFirstPersonFire();
+		return false;
 	}
 
 	AShooterWeaponEquipmentActor* Weapon = nullptr;
@@ -31,6 +33,10 @@ bool UShooterGameplayCueNotify_WeaponFire::OnExecute_Implementation(AActor* MyTa
 		return false;
 	}
 
+	if (UShooterFirstPersonPresentationComponent* Presentation = Shooter->GetFirstPersonPresentationComponent())
+	{
+		Presentation->PlayLocalFire();
+	}
 	const FWeaponFireConfig& FireConfig = Weapon->GetWeaponDefinition()->FireConfig;
 	if (FireConfig.MuzzleSocketName.IsNone() || !WeaponMesh->DoesSocketExist(FireConfig.MuzzleSocketName))
 	{
@@ -46,16 +52,21 @@ bool UShooterGameplayCueNotify_WeaponFire::OnExecute_Implementation(AActor* MyTa
 
 	USceneComponent* CueMesh = WeaponMesh;
 	FName CueSocket = FireConfig.MuzzleSocketName;
-	FRotator CueRotation = FRotator::ZeroRotator;
+	// Niagara emits along +X; the world muzzle socket aligns +Z with the barrel.
+	FRotator CueRotation(90.f, 0.f, 0.f);
 	bool bFirstPersonCue = false;
-	if (APlayerCharacter* Pawn = Cast<APlayerCharacter>(Parameters.Instigator.Get());
-		Pawn != nullptr && Pawn->IsLocallyControlled() && Pawn->GetFirstPersonWeapon()->IsVisible())
+	if (APlayerCharacter* Pawn = Cast<APlayerCharacter>(Parameters.Instigator.Get()); Pawn != nullptr)
 	{
-		CueMesh = Pawn->GetFirstPersonWeapon();
-		CueSocket = TEXT("FP_Muzzle");
-		// The existing flash emits along +Z; the template rifle's barrel is +Y.
-		CueRotation = FRotator(0.f, 0.f, 90.f);
-		bFirstPersonCue = true;
+		if (UShooterFirstPersonPresentationComponent* Presentation = Pawn->GetFirstPersonPresentationComponent();
+			Presentation != nullptr && Pawn->IsLocallyControlled()
+			&& Presentation->GetFirstPersonWeapon() != nullptr && Presentation->GetFirstPersonWeapon()->IsVisible())
+		{
+			CueMesh = Presentation->GetFirstPersonWeapon();
+			CueSocket = TEXT("FP_Muzzle");
+			// Keep the first-person rifle's existing flash orientation.
+			CueRotation = FRotator(0.f, 0.f, 90.f);
+			bFirstPersonCue = true;
+		}
 	}
 	bool bSpawnedCueEffect = false;
 	if (FireConfig.MuzzleFlashEffect != nullptr)
@@ -75,10 +86,9 @@ bool UShooterGameplayCueNotify_WeaponFire::OnExecute_Implementation(AActor* MyTa
 			{
 				Effect->SetFirstPersonPrimitiveType(EFirstPersonPrimitiveType::FirstPerson);
 				Effect->SetOnlyOwnerSee(true);
-				// The world-scale example obscures the view at first-person distance.
-				Effect->SetVariableFloat(TEXT("User.Global Scale"), 0.08f);
-				Effect->SetVariableBool(TEXT("User.Use Smoke"), false);
 			}
+			Effect->SetVariableFloat(TEXT("User.Global Scale"), bFirstPersonCue ? 0.08f : 0.16f);
+			Effect->SetVariableBool(TEXT("User.Use Smoke"), false);
 			Effect->Activate();
 		}
 		bSpawnedCueEffect = true;
@@ -101,6 +111,8 @@ bool UShooterGameplayCueNotify_WeaponFire::OnExecute_Implementation(AActor* MyTa
 		UE_LOG(LogShooterGame, Warning, TEXT("WeaponFire GameplayCue executed but weapon %s has no muzzle flash or fire sound configured."), *GetNameSafe(Weapon));
 	}
 
+	UE_LOG(LogShooterGame, Verbose, TEXT("Muzzle pawn=%s local=%d firstPerson=%d"),
+		*Shooter->GetName(), Shooter->IsLocallyControlled(), bFirstPersonCue);
 	return bSpawnedCueEffect;
 }
 

@@ -5,7 +5,7 @@
 #include "Engine/World.h"
 #include "Interfaces/OnlineExternalUIInterface.h"
 #include "Misc/App.h"
-#include "MultiplayerSessionFlowSubsystem.h"
+#include "MultiplayerSessionSettings.h"
 #include "Online.h"
 #include "Online/OnlineSessionNames.h"
 #include "OnlineSubsystem.h"
@@ -16,6 +16,10 @@ DEFINE_LOG_CATEGORY_STATIC(LogMultiplayerSessions, Log, All);
 void UMultiplayerSessionsSubsystem::Initialize(FSubsystemCollectionBase& Collection)
 {
 	Super::Initialize(Collection);
+	if (GetGameInstance()->IsDedicatedServerInstance())
+	{
+		return;
+	}
 	bDeinitializing = false;
 	RefreshOnlineSessionInterface();
 }
@@ -27,6 +31,12 @@ void UMultiplayerSessionsSubsystem::Deinitialize()
 	ClearSessionInviteAcceptedDelegate();
 	OnlineSessionInterface.Reset();
 	Super::Deinitialize();
+}
+
+bool UMultiplayerSessionsSubsystem::UsesSteam() const
+{
+	const IOnlineSubsystem* Subsystem = Online::GetSubsystem(GetWorld());
+	return Subsystem && Subsystem->GetSubsystemName() == FName(TEXT("STEAM"));
 }
 
 bool UMultiplayerSessionsSubsystem::CreateSession(int32 NumPublicConnections, const FString& MatchType)
@@ -49,18 +59,17 @@ bool UMultiplayerSessionsSubsystem::CreateSession(int32 NumPublicConnections, co
 	}
 
 	FOnlineSessionSettings Settings;
-	const IOnlineSubsystem* Subsystem = Online::GetSubsystem(World);
-	Settings.bIsLANMatch = Subsystem && Subsystem->GetSubsystemName() == FName(TEXT("NULL"));
 	Settings.NumPublicConnections = NumPublicConnections;
 	Settings.bAllowJoinInProgress = true;
 	Settings.bAllowJoinViaPresence = true;
-	Settings.bShouldAdvertise = true;
+	Settings.bShouldAdvertise = false;
 	Settings.bUsesPresence = true;
 	Settings.bUseLobbiesIfAvailable = true;
 	Settings.bAllowInvites = true;
 	Settings.BuildUniqueId = GetBuildUniqueId();
 	Settings.Set(FName(TEXT("SessionProject")), FString(FApp::GetProjectName()), EOnlineDataAdvertisementType::ViaOnlineServiceAndPing);
-	Settings.Set(FName(TEXT("SessionBuildId")), GetBuildUniqueId(), EOnlineDataAdvertisementType::ViaOnlineServiceAndPing);
+	Settings.Set(FName(TEXT("DedicatedServerAddress")), GetDefault<UMultiplayerSessionSettings>()->DedicatedServerAddress,
+		EOnlineDataAdvertisementType::ViaOnlineService);
 	Settings.Set(FName(TEXT("MatchType")), MatchType, EOnlineDataAdvertisementType::ViaOnlineServiceAndPing);
 
 	const IOnlineSessionPtr SessionInterface = OperationSessionInterface;
@@ -129,36 +138,6 @@ bool UMultiplayerSessionsSubsystem::DestroySession()
 	return true;
 }
 
-bool UMultiplayerSessionsSubsystem::CloseSessionJoining()
-{
-	const uint64 OperationId = BeginOperation(EOperation::Update);
-	if (OperationId == 0)
-	{
-		return false;
-	}
-	const IOnlineSessionPtr SessionInterface = OperationSessionInterface;
-	const FNamedOnlineSession* Session = SessionInterface->GetNamedSession(NAME_GameSession);
-	if (!Session)
-	{
-		ClearActiveOperation();
-		return false;
-	}
-
-	FOnlineSessionSettings Settings = Session->SessionSettings;
-	Settings.bAllowJoinInProgress = false;
-	Settings.bAllowJoinViaPresence = false;
-	Settings.bAllowJoinViaPresenceFriendsOnly = false;
-	Settings.bAllowInvites = false;
-	OperationDelegateHandle = SessionInterface->AddOnUpdateSessionCompleteDelegate_Handle(
-		FOnUpdateSessionCompleteDelegate::CreateUObject(this, &ThisClass::OnUpdateSessionComplete, OperationId));
-	const bool bStarted = SessionInterface->UpdateSession(NAME_GameSession, Settings, true);
-	if (!bStarted && OwnsOperation(EOperation::Update, OperationId))
-	{
-		OnUpdateSessionComplete(NAME_GameSession, false, OperationId);
-	}
-	return true;
-}
-
 uint64 UMultiplayerSessionsSubsystem::BeginOperation(EOperation Operation)
 {
 	if (bDeinitializing || IsBusy() || !RefreshOnlineSessionInterface())
@@ -191,9 +170,6 @@ void UMultiplayerSessionsSubsystem::ClearActiveOperation()
 		case EOperation::Destroy:
 			OperationSessionInterface->ClearOnDestroySessionCompleteDelegate_Handle(OperationDelegateHandle);
 			break;
-		case EOperation::Update:
-			OperationSessionInterface->ClearOnUpdateSessionCompleteDelegate_Handle(OperationDelegateHandle);
-			break;
 		default:
 			break;
 		}
@@ -220,14 +196,8 @@ void UMultiplayerSessionsSubsystem::OnJoinSessionComplete(FName SessionName, EOn
 	{
 		return;
 	}
-	FString Address;
-	if (Result == EOnJoinSessionCompleteResult::Success
-		&& (!OperationSessionInterface->GetResolvedConnectString(SessionName, Address) || Address.IsEmpty()))
-	{
-		Result = EOnJoinSessionCompleteResult::CouldNotRetrieveAddress;
-	}
 	ClearActiveOperation();
-	MultiplayerOnJoinSessionCompleteDelegate.Broadcast(Result, Address);
+	MultiplayerOnJoinSessionCompleteDelegate.Broadcast(Result);
 }
 
 void UMultiplayerSessionsSubsystem::OnDestroySessionComplete(FName SessionName, bool bWasSuccessful, uint64 OperationId)
@@ -242,20 +212,16 @@ void UMultiplayerSessionsSubsystem::OnDestroySessionComplete(FName SessionName, 
 	MultiplayerOnDestroySessionCompleteDelegate.Broadcast(bWasSuccessful);
 }
 
-void UMultiplayerSessionsSubsystem::OnUpdateSessionComplete(FName SessionName, bool bWasSuccessful, uint64 OperationId)
-{
-	if (SessionName != NAME_GameSession || !OwnsOperation(EOperation::Update, OperationId))
-	{
-		return;
-	}
-	UE_LOG(LogMultiplayerSessions, Log, TEXT("Session joining closed: success=%d"), bWasSuccessful);
-	ClearActiveOperation();
-	OnSessionJoiningClosed.Broadcast(bWasSuccessful);
-}
-
 bool UMultiplayerSessionsSubsystem::HasSession() const
 {
 	return OnlineSessionInterface.IsValid() && OnlineSessionInterface->GetNamedSession(NAME_GameSession) != nullptr;
+}
+
+int32 UMultiplayerSessionsSubsystem::GetSessionCapacity() const
+{
+	const FNamedOnlineSession* Session = OnlineSessionInterface.IsValid()
+		? OnlineSessionInterface->GetNamedSession(NAME_GameSession) : nullptr;
+	return Session ? Session->SessionSettings.NumPublicConnections : 0;
 }
 
 bool UMultiplayerSessionsSubsystem::RefreshOnlineSessionInterface()
@@ -311,13 +277,20 @@ void UMultiplayerSessionsSubsystem::OnSessionUserInviteAccepted(bool bWasSuccess
 		return;
 	}
 	UE_LOG(LogMultiplayerSessions, Log, TEXT("Session invite accepted: controller=%d success=%d"), ControllerId, bWasSuccessful);
-	OnInviteAccepted.Broadcast(bWasSuccessful && InviteResult.IsValid(), InviteResult);
+	// Steam invites carry the lobby owner's P2P address. Only accept our configured DS.
+	const FOnlineSessionSettings& Settings = InviteResult.Session.SessionSettings;
+	FString Project;
+	FString ServerAddress;
+	const bool bCompatible = bWasSuccessful && InviteResult.IsValid() && UsesSteam()
+		&& Settings.Get(FName(TEXT("SessionProject")), Project) && Project == FApp::GetProjectName()
+		&& Settings.Get(FName(TEXT("DedicatedServerAddress")), ServerAddress)
+		&& ServerAddress == GetDefault<UMultiplayerSessionSettings>()->DedicatedServerAddress;
+	OnInviteAccepted.Broadcast(bCompatible, InviteResult);
 }
 
 bool UMultiplayerSessionsSubsystem::ShowSteamInviteUI()
 {
-	const UMultiplayerSessionFlowSubsystem* Flow = GetGameInstance()->GetSubsystem<UMultiplayerSessionFlowSubsystem>();
-	if (!Flow || !Flow->CanInviteFriends() || !RefreshOnlineSessionInterface())
+	if (IsBusy() || !RefreshOnlineSessionInterface())
 	{
 		return false;
 	}

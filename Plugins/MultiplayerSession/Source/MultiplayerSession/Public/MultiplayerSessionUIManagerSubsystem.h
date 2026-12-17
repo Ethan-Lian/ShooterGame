@@ -9,7 +9,6 @@ class APlayerController;
 class ULobbyInvitePanelWidget;
 class UMenu;
 class UMultiplayerSessionRootWidget;
-class UMultiplayerInviteConfirmationWidget;
 class UUserWidget;
 
 UCLASS()
@@ -33,19 +32,11 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Multiplayer Sessions|UI")
 	void HideMenu(UMenu* InMenuWidget);
 
-	UFUNCTION(BlueprintCallable, Category = "Multiplayer Sessions|Travel")
-	bool StartHostedGame();
-
 private:
 	UFUNCTION()
 	void HandleFlowStateChanged(EMultiplayerSessionFlowState State, FText Error);
 
 	void HandlePostLoadMap(UWorld* LoadedWorld);
-
-	UFUNCTION()
-	void HandleInviteConfirmationRequested(FString HostName);
-	void ClearInviteConfirmation();
-	void RestoreVisibleWidgetInputMode();
 
 	bool IsUsableLocalPlayerController(const APlayerController* PlayerController) const;
 	bool DoesWidgetBelongToPlayer(const UUserWidget* Widget, const APlayerController* PlayerController) const;
@@ -74,6 +65,4 @@ private:
 	UPROPERTY(Transient)
 	TObjectPtr<UMenu> MenuWidget;
 
-	UPROPERTY(Transient)
-	TObjectPtr<UMultiplayerInviteConfirmationWidget> InviteConfirmationWidget;
 };

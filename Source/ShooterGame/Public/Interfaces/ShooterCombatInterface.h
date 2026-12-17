@@ -21,12 +21,9 @@ public:
 	// Returns the ASC that owns combat abilities, attributes, and state tags.
 	virtual UAbilitySystemComponent* GetShooterAbilitySystemComponent() const = 0;
 
-	// Returns the component that owns fire and aim state for this avatar.
+	// Reads weapon tags and publishes the avatar's reload timeline.
 	virtual UShooterCombatComponent* GetShooterCombatComponent() const = 0;
 
 	// Returns the component that owns sprint input and movement attribute binding.
 	virtual UShooterMovementStateComponent* GetShooterMovementStateComponent() const = 0;
-
-	// Lets combat state changes update avatar-specific facing presentation.
-	virtual void HandleShooterAimStateChanged(bool bIsNowAiming) = 0;
 };

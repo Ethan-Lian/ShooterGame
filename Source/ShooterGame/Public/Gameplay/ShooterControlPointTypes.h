@@ -22,6 +22,10 @@ struct SHOOTERGAME_API FShooterControlPointState
 	UPROPERTY(BlueprintReadOnly, Category = "Shooter|ControlPoint")
 	EShooterControlPointStatus Status = EShooterControlPointStatus::Empty;
 
+	// Set by GameState when the first authoritative snapshot is published.
+	UPROPERTY(BlueprintReadOnly, Category = "Shooter|ControlPoint")
+	bool bIsInitialized = false;
+
 	// Valid only for Held. Empty and Contested must leave this null.
 	UPROPERTY(BlueprintReadOnly, Category = "Shooter|ControlPoint")
 	TObjectPtr<AShooterPlayerState> SolePlayer = nullptr;

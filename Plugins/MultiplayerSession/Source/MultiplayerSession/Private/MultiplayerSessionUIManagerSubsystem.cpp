@@ -6,7 +6,6 @@
 #include "Menu.h"
 #include "MultiplayerSessionRootWidget.h"
 #include "MultiplayerSessionSettings.h"
-#include "MultiplayerInviteConfirmationWidget.h"
 #include "Engine/GameInstance.h"
 #include "Subsystems/SubsystemCollection.h"
 #include "UObject/UObjectGlobals.h"
@@ -14,10 +13,13 @@
 void UMultiplayerSessionUIManagerSubsystem::Initialize(FSubsystemCollectionBase& Collection)
 {
 	Super::Initialize(Collection);
+	if (GetGameInstance()->IsDedicatedServerInstance())
+	{
+		return;
+	}
 
 	SessionFlow = Collection.InitializeDependency<UMultiplayerSessionFlowSubsystem>();
 	SessionFlow->OnStateChanged.AddUniqueDynamic(this, &ThisClass::HandleFlowStateChanged);
-	SessionFlow->OnInviteConfirmationRequested.AddUniqueDynamic(this, &ThisClass::HandleInviteConfirmationRequested);
 	PostLoadMapHandle = FCoreUObjectDelegates::PostLoadMapWithWorld.AddUObject(this, &ThisClass::HandlePostLoadMap);
 }
 
@@ -31,7 +33,6 @@ void UMultiplayerSessionUIManagerSubsystem::Deinitialize()
 	if (SessionFlow)
 	{
 		SessionFlow->OnStateChanged.RemoveDynamic(this, &ThisClass::HandleFlowStateChanged);
-		SessionFlow->OnInviteConfirmationRequested.RemoveDynamic(this, &ThisClass::HandleInviteConfirmationRequested);
 	}
 	SessionFlow = nullptr;
 
@@ -40,7 +41,7 @@ void UMultiplayerSessionUIManagerSubsystem::Deinitialize()
 
 void UMultiplayerSessionUIManagerSubsystem::ShowLobbyInvitePanel()
 {
-	if (!SessionFlow || (SessionFlow->GetState() != EMultiplayerSessionFlowState::Lobby && !SessionFlow->CanInviteFriends()))
+	if (!SessionFlow || SessionFlow->GetState() != EMultiplayerSessionFlowState::WaitingForPlayers)
 	{
 		return;
 	}
@@ -158,18 +159,23 @@ void UMultiplayerSessionUIManagerSubsystem::HandleFlowStateChanged(EMultiplayerS
 	{
 		MenuWidget->SetIsEnabled(!SessionFlow->IsBusy());
 	}
-	if (InviteConfirmationWidget && (!SessionFlow->HasPendingInvite() || SessionFlow->IsBusy()))
-	{
-		ClearInviteConfirmation();
-		RestoreVisibleWidgetInputMode();
-	}
-	if (State == EMultiplayerSessionFlowState::Lobby)
+	if (State == EMultiplayerSessionFlowState::WaitingForPlayers)
 	{
 		ShowLobbyInvitePanel();
 	}
 	else if (State == EMultiplayerSessionFlowState::InGame)
 	{
-		HideLobbyInvitePanel();
+		if (LobbyInvitePanelWidget)
+		{
+			HideLobbyInvitePanel();
+		}
+		if (!Error.IsEmpty())
+		{
+			if (UMultiplayerSessionRootWidget* Root = GetOrCreateRootWidget(GetLocalPlayerController()))
+			{
+				Root->ShowStatusMessage(Error);
+			}
+		}
 	}
 }
 
@@ -180,60 +186,6 @@ void UMultiplayerSessionUIManagerSubsystem::HandlePostLoadMap(UWorld* LoadedWorl
 	{
 		ClearRootWidget();
 	}
-}
-
-void UMultiplayerSessionUIManagerSubsystem::HandleInviteConfirmationRequested(FString HostName)
-{
-	APlayerController* PlayerController = GetLocalPlayerController();
-	UMultiplayerSessionRootWidget* Root = GetOrCreateRootWidget(PlayerController);
-	if (!Root)
-	{
-		return;
-	}
-	ClearInviteConfirmation();
-	InviteConfirmationWidget = CreateWidget<UMultiplayerInviteConfirmationWidget>(PlayerController,
-		GetDefault<UMultiplayerSessionSettings>()->InviteConfirmationClass.LoadSynchronous());
-	if (!InviteConfirmationWidget)
-	{
-		return;
-	}
-	InviteConfirmationWidget->SetInvitingHost(HostName);
-	Root->AddWidgetToLayer(InviteConfirmationWidget, 200);
-	FInputModeUIOnly InputMode;
-	InputMode.SetWidgetToFocus(InviteConfirmationWidget->TakeWidget());
-	InputMode.SetLockMouseToViewportBehavior(EMouseLockMode::DoNotLock);
-	PlayerController->SetInputMode(InputMode);
-	PlayerController->SetShowMouseCursor(true);
-}
-
-void UMultiplayerSessionUIManagerSubsystem::ClearInviteConfirmation()
-{
-	if (InviteConfirmationWidget)
-	{
-		InviteConfirmationWidget->RemoveFromParent();
-		InviteConfirmationWidget = nullptr;
-	}
-}
-
-void UMultiplayerSessionUIManagerSubsystem::RestoreVisibleWidgetInputMode()
-{
-	if (MenuWidget)
-	{
-		ApplyMenuInputMode(MenuWidget);
-	}
-	else if (LobbyInvitePanelWidget)
-	{
-		ApplyLobbyInviteInputMode();
-	}
-	else
-	{
-		RestoreGameInputMode();
-	}
-}
-
-bool UMultiplayerSessionUIManagerSubsystem::StartHostedGame()
-{
-	return SessionFlow && SessionFlow->StartHostedGame();
 }
 
 bool UMultiplayerSessionUIManagerSubsystem::IsUsableLocalPlayerController(const APlayerController* PlayerController) const
@@ -341,7 +293,6 @@ void UMultiplayerSessionUIManagerSubsystem::ClearMenuWidget()
 
 void UMultiplayerSessionUIManagerSubsystem::ClearRootWidget()
 {
-	ClearInviteConfirmation();
 	ClearLobbyInvitePanelWidget();
 	ClearMenuWidget();
 
@@ -372,10 +323,6 @@ void UMultiplayerSessionUIManagerSubsystem::ApplyMenuInputMode(UMenu* InMenuWidg
 
 void UMultiplayerSessionUIManagerSubsystem::ApplyLobbyInviteInputMode()
 {
-	if (InviteConfirmationWidget)
-	{
-		return;
-	}
 	APlayerController* PlayerController = GetLocalPlayerController();
 	if (!DoesWidgetBelongToPlayer(LobbyInvitePanelWidget, PlayerController))
 	{

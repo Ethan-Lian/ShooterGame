@@ -19,3 +19,8 @@ UE_DEFINE_GAMEPLAY_TAG(TAG_Input_Jump, "Input.Jump");
 UE_DEFINE_GAMEPLAY_TAG(TAG_Input_Aim, "Input.Aim");
 UE_DEFINE_GAMEPLAY_TAG(TAG_Input_Crouch, "Input.Crouch");
 UE_DEFINE_GAMEPLAY_TAG(TAG_Input_Reload, "Input.Reload");
+UE_DEFINE_GAMEPLAY_TAG(TAG_Ability_Weapon_Reload, "Ability.Weapon.Reload");
+UE_DEFINE_GAMEPLAY_TAG(TAG_Ability_Weapon_Aim, "Ability.Weapon.Aim");
+UE_DEFINE_GAMEPLAY_TAG(TAG_Ability_Weapon_Switch, "Ability.Weapon.Switch");
+UE_DEFINE_GAMEPLAY_TAG(TAG_State_Weapon_Aiming, "State.Weapon.Aiming");
+UE_DEFINE_GAMEPLAY_TAG(TAG_State_Weapon_Firing, "State.Weapon.Firing");

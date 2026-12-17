@@ -47,6 +47,10 @@ struct FWeaponAmmoConfig
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Weapon", meta = (ClampMin = "0"))
 	int32 MagazineSize = 30;
+
+	// Authoritative server reload duration. Animation assets only present this interval.
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Weapon", meta = (ClampMin = "0.0", Units = "s"))
+	float ReloadDurationSeconds = 3.133f;
 };
 
 UCLASS(BlueprintType)

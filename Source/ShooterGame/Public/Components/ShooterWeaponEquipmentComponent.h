@@ -1,13 +1,15 @@
 #pragma once
 
 #include "Components/ActorComponent.h"
+#include "GameplayAbilitySpecHandle.h"
 #include "ShooterWeaponEquipmentComponent.generated.h"
 
-class ACharacter;
+class APlayerCharacter;
+class AShooterPlayerState;
 class AShooterWeaponEquipmentActor;
-class UShooterInventoryComponent;
+class UAbilitySystemComponent;
+class UShooterWeaponInstance;
 class UWeaponDataAsset;
-struct FWeaponInventoryEntry;
 
 UCLASS(ClassGroup = (ShooterGame), Blueprintable, BlueprintType, meta = (BlueprintSpawnableComponent))
 class SHOOTERGAME_API UShooterWeaponEquipmentComponent : public UActorComponent
@@ -24,51 +26,43 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Shooter|Combat")
 	AShooterWeaponEquipmentActor* GetEquippedWeapon() const { return EquippedWeapon; }
 
-	// Borrows the current Inventory entry; do not retain it across inventory mutations.
-	const FWeaponInventoryEntry* GetEquippedInventoryEntry() const;
+	const UShooterWeaponInstance* GetEquippedWeaponInstance() const;
 
 	// Returns the logical inventory item currently equipped by this pawn.
 	UFUNCTION(BlueprintPure, Category = "Shooter|Combat")
 	int32 GetEquippedItemId() const { return EquippedItemId; }
 
-	// Destroys the equipped weapon and removes its inventory entry without dropping it.
-	bool HandleOwnerDeath();
+	// The owner may receive the handle, spec and source instance in any order.
+	bool IsCurrentWeaponSpec(const UAbilitySystemComponent& ASC, FGameplayAbilitySpecHandle Handle) const;
+	int32 GetDisplayAmmo(const UShooterWeaponInstance& Weapon) const;
+	void SwitchToSlot(int32 Slot, FGameplayAbilitySpecHandle RequestHandle);
 
-	// Grants/equips the default weapon on authority; clients only refresh presentation.
 	void RefreshEquipmentForPawnReady();
-
-	// Clears Pawn-scoped presentation without changing PlayerState inventory.
-	void UninitializeForPawn();
+	void RefreshPresentation();
+	void UninitializeForPawn(AShooterPlayerState* BoundPlayerState);
 
 private:
-	// The single Hitscan weapon granted when a live Pawn becomes ready.
+	void EquipDefaultWeapon(APlayerCharacter& Pawn, AShooterPlayerState& PlayerState);
+	void BindWeapon(AShooterPlayerState& PlayerState, UShooterWeaponInstance& Weapon);
+	void RevokeWeapon(UAbilitySystemComponent* ASC);
+	void SpawnPresentation(APlayerCharacter& Pawn, UWeaponDataAsset& Definition);
+	void ClearLocalEquippedWeaponPresentation(AShooterWeaponEquipmentActor* WeaponToClear);
+
+	UFUNCTION()
+	void OnRep_EquippedWeapon(AShooterWeaponEquipmentActor* OldEquippedWeapon);
+
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Player|Combat", meta = (AllowPrivateAccess = "true"))
 	TObjectPtr<UWeaponDataAsset> DefaultWeaponDefinition;
 
-	// Resolves the owning character used for attachment and character movement data.
-	ACharacter* GetOwningCharacter() const;
+	// An unset second slot uses the primary definition with its own runtime state.
+	UPROPERTY(EditDefaultsOnly, Category = "Player|Combat")
+	TObjectPtr<UWeaponDataAsset> SecondaryWeaponDefinition;
 
-	// Resolves the PlayerState-owned inventory component that owns logical weapons.
-	UShooterInventoryComponent* GetOwningInventoryComponent() const;
+	UPROPERTY(Replicated)
+	TArray<FGameplayAbilitySpecHandle> WeaponHandles;
 
-	// Checks owner/death state independently of match phase; readiness is checked before initialization.
-	bool IsEquipmentInteractionBlocked() const;
-
-	// Equips the logical inventory entry addressed by its stable item id.
-	bool EquipInventoryItemById(int32 ItemId);
-
-	// Spawns a fresh equipped presentation actor for the supplied logical inventory entry.
-	AShooterWeaponEquipmentActor* SpawnEquippedWeaponActor(const FWeaponInventoryEntry& Entry);
-
-	// Destroys the current equipped presentation actor when it is no longer needed.
-	void DestroyEquippedWeaponActor();
-
-	// Removes a stale local equipped presentation when replicated state has moved on.
-	void ClearLocalEquippedWeaponPresentation(AShooterWeaponEquipmentActor* WeaponToClear = nullptr);
-
-	// Reattaches the replicated weapon pointer on remote clients.
-	UFUNCTION()
-	void OnRep_EquippedWeapon(AShooterWeaponEquipmentActor* OldEquippedWeapon);
+	FGameplayAbilitySpecHandle SwitchHandle;
+	bool bChangingWeapon = false;
 
 	// Replicated weapon pointer used by remote attachment logic and weapon presentation.
 	UPROPERTY(ReplicatedUsing = OnRep_EquippedWeapon, VisibleInstanceOnly, BlueprintReadOnly, Category = "Player|Combat", meta = (AllowPrivateAccess = "true"))

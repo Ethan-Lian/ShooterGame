@@ -1,9 +1,7 @@
 #include "MultiplayerGameSession.h"
 
-#include "Engine/GameInstance.h"
-#include "MultiplayerSessionFlowSubsystem.h"
-
-DEFINE_LOG_CATEGORY_STATIC(LogMultiplayerGameSession, Log, All);
+#include "Engine/World.h"
+#include "GameFramework/GameMode.h"
 
 FString AMultiplayerGameSession::ApproveLogin(const FString& Options)
 {
@@ -12,18 +10,27 @@ FString AMultiplayerGameSession::ApproveLogin(const FString& Options)
 	{
 		return Error;
 	}
-	// Returning to the standalone menu creates a local player while the old room remains closed.
-	if (GetNetMode() == NM_Standalone)
+
+	const ENetMode NetMode = GetNetMode();
+	if (NetMode == ENetMode::NM_Standalone)
 	{
 		return FString();
 	}
 
-	const UMultiplayerSessionFlowSubsystem* Flow = GetGameInstance()->GetSubsystem<UMultiplayerSessionFlowSubsystem>();
-	check(Flow);
-	if (!Flow->IsAcceptingNewPlayers())
+	if (NetMode != ENetMode::NM_DedicatedServer)
 	{
-		UE_LOG(LogMultiplayerGameSession, Log, TEXT("Rejected a new login because the room is closed."));
-		return TEXT("This room is closed to new players.");
+		return TEXT("Multiplayer requires a dedicated server.");
 	}
+
+	const UWorld* World = GetWorld();
+	const AGameMode* GameMode = World->GetAuthGameMode<AGameMode>();
+
+	if (GameMode == nullptr ||
+		GameMode->GetMatchState() != MatchState::WaitingToStart ||
+		World->IsInSeamlessTravel())
+	{
+		return TEXT("The server is closed to new players.");
+	}
+
 	return FString();
 }

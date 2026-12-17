@@ -14,8 +14,9 @@ class MULTIPLAYERSESSION_API UMenu : public UUserWidget
 	GENERATED_BODY()
 	
 public:
+	// MenuLevel calls this signature. Travel destinations come only from project settings.
 	UFUNCTION(BlueprintCallable)
-	void MenuSetup(int32 NumberOfPublicConnections = 4, FString TypeOfMatch = FString(TEXT("FreeForAll")), FString Path = FString());
+	void MenuSetup(int32 NumberOfPublicConnections = 0, FString TypeOfMatch = FString(TEXT("FreeForAll")), FString Path = FString());
 	
 	virtual bool Initialize() override;
 	virtual void NativeDestruct() override;
@@ -27,25 +28,30 @@ private:
 	UPROPERTY(meta=(BindWidget))
 	TObjectPtr<UButton> HostButton;
 
+	UPROPERTY(meta = (BindWidget))
+	TObjectPtr<UTextBlock> HostButtonLabel;
+
 	UPROPERTY(meta = (BindWidgetOptional))
 	TObjectPtr<UTextBlock> StatusText;
 	UPROPERTY(meta = (BindWidgetOptional))
 	TObjectPtr<UButton> RetryButton;
+	UPROPERTY(meta = (BindWidgetOptional))
+	TObjectPtr<UButton> QuitButton;
 
 	UPROPERTY(BlueprintReadWrite, meta = (AllowPrivateAccess = "true"))
-	int32 NumPublicConnections{4};
+	int32 NumPublicConnections{0};
 
 	UPROPERTY(BlueprintReadWrite, meta = (AllowPrivateAccess = "true"))
 	FString MatchType{TEXT("FreeForAll")};
 	
-	FString LobbyPath;
-
 	bool bIsTearingDown = false;
 	
 	UFUNCTION()
-	void HostButtonClicked();
+	void JoinButtonClicked();
 	UFUNCTION()
 	void RetryButtonClicked();
+	UFUNCTION()
+	void QuitButtonClicked();
 
 	void MenuTearDown();
 	UMultiplayerSessionUIManagerSubsystem* GetUIManagerSubsystem() const;

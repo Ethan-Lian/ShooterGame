@@ -1,10 +1,12 @@
 #pragma once
 
 #include "Components/ActorComponent.h"
+#include "Engine/EngineTypes.h"
 #include "GameplayEffectTypes.h"
 #include "ShooterMovementStateComponent.generated.h"
 
 class UAbilitySystemComponent;
+class ACharacter;
 
 UCLASS(ClassGroup = (ShooterGame), Blueprintable, BlueprintType, meta = (BlueprintSpawnableComponent))
 class SHOOTERGAME_API UShooterMovementStateComponent : public UActorComponent
@@ -26,6 +28,9 @@ public:
 	// Cancels movement ability state during owner death handling.
 	void HandleOwnerDeath();
 
+	// Authority only, after the pad validates the current Pawn and match.
+	void LaunchFromJumpPad(const FVector& LaunchVelocity, float FlightAirControl);
+
 	// Binds movement attributes from the PlayerState-hosted ASC to this avatar's movement component.
 	void InitializeWithAbilitySystem(UAbilitySystemComponent* InAbilitySystemComponent);
 
@@ -43,7 +48,20 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Shooter|Movement")
 	bool IsSprinting() const;
 
+protected:
+	virtual void BeginPlay() override;
+	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
+
 private:
+	void ApplyJumpPadLaunch(const FVector& LaunchVelocity, float FlightAirControl);
+	void RestoreJumpPadAirControl();
+
+	UFUNCTION(Client, Reliable)
+	void ClientLaunchFromJumpPad(FVector LaunchVelocity, float FlightAirControl);
+
+	UFUNCTION()
+	void HandleMovementModeChanged(ACharacter* Character, EMovementMode PreviousMovementMode, uint8 PreviousCustomMode);
+
 	// Returns whether this component is running on the authoritative owner actor.
 	bool IsOwnerAuthority() const;
 
@@ -66,7 +84,7 @@ private:
 	UFUNCTION(Server, Reliable)
 	void ServerSetSprintInputPressed(bool bNewSprintInputPressed, FVector2D MoveInput);
 
-	// Keeps the server-side sprint cone matched to the owning client's move input.
+	// Reliably updates input only when it crosses the sprint cone boundary.
 	UFUNCTION(Server, Reliable)
 	void ServerUpdateSprintMoveInput(FVector2D MoveInput);
 
@@ -81,4 +99,7 @@ private:
 
 	float DefaultMaxWalkSpeed = 600.f;
 	bool bDefaultMaxWalkSpeedCaptured = false;
+
+	float SavedJumpPadAirControl = 0.f;
+	bool bJumpPadAirControlActive = false;
 };
